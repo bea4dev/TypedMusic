@@ -82,6 +82,11 @@
 //!   token: an identifier immediately followed by a string. The content is read by
 //!   the music notation scanner the tag selects. They let ordinary expressions hold
 //!   a key, a chord or a note as a standalone value.
+//! - `chords`, `phrase`, `from`, `as`, `over` and `octave` are written as keywords here,
+//!   but the parser treats them as **contextual keywords**: anywhere else they are
+//!   ordinary identifiers (`new Track { phrase: MELODY }`, `let chords = ...`). `chords` /
+//!   `phrase` start a literal only when a context item (`in`, `over`, a meter, `octave`)
+//!   or a body starting with `|` follows.
 //! - `This` is the type itself and `this` is the receiver. A method states in its
 //!   first parameter whether the receiver is bound by `let this` (immutable) or
 //!   `var this` (mutable). A function without a receiver is `static`.
