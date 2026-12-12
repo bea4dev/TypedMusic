@@ -518,6 +518,10 @@ impl SemanticErrorKind {
                 Some(Message::key("semantics.hint_use_var"))
             }
             NonExhaustiveMatch { .. } => Some(Message::key("semantics.hint_add_wildcard")),
+            ModuleNotFound { module } if module.starts_with('@') => {
+                let package = module[1..].split('/').next().unwrap_or_default();
+                Some(Message::key("semantics.hint_package_module").arg("package", package))
+            }
             _ => None,
         }
     }

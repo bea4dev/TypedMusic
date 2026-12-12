@@ -5,6 +5,12 @@
 //! [`SourceLoader`]. Loading starts at `std/core` (the prelude, always [`FileId`] 0), then
 //! the entry module, then follows `import`s breadth first, so the file order -- and with
 //! it every diagnostic order -- depends only on the sources.
+//!
+//! Packages are modules too: `@jazz/progressions` is module `progressions` of package
+//! `jazz`. Which package an `@name` means depends on who imports it, so the loader
+//! resolves import paths ([`SourceLoader::resolve`]); it can also serve `std` modules
+//! of another version than the compiled-in ones ([`SourceLoader::std_module`]). The
+//! prelude, `std/core`, is always the compiled-in one: the evaluator implements it.
 
 use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
@@ -33,6 +39,11 @@ pub const PRELUDE: &str = "std/core";
 /// imported. It is always loaded, after everything the entry module needs.
 pub const CHORD_QUALITIES: &str = "std/chord";
 
+/// The version of the std modules compiled in, other than the prelude. It is tagged
+/// `std-v<version>` in the TypedMusic repository, which is where a project that pins
+/// another version fetches it from.
+pub const STD_VERSION: &str = "0.1.0";
+
 /// The file extension of a TypedMusic source file.
 pub const EXTENSION: &str = "tm";
 
@@ -44,6 +55,20 @@ pub trait SourceLoader {
     /// The name diagnostics show for a module: a file path, say.
     fn display_name(&self, module: &str) -> String {
         format!("{module}.{EXTENSION}")
+    }
+
+    /// The module an import path names, seen from `importer`: [`resolve_module_path`]
+    /// unless the loader knows packages.
+    fn resolve(&self, importer: &str, path: &str) -> String {
+        resolve_module_path(importer, path)
+    }
+
+    /// The source and display name of a `std` module other than the prelude, when the
+    /// loader serves another version of std than the compiled-in one. Asked before the
+    /// compiled-in modules; `None` is "use the compiled-in one".
+    fn std_module(&mut self, module: &str) -> Option<(String, String)> {
+        let _ = module;
+        None
     }
 }
 
@@ -110,6 +135,8 @@ pub struct Program {
     /// What each `import` in each file refers to: the import's span start to the file, or
     /// `None` when the module does not exist.
     pub imports: HashMap<(FileId, usize), Option<FileId>>,
+    /// The module each import path of each file was resolved to.
+    pub resolved: HashMap<(FileId, String), String>,
 }
 
 impl Program {
@@ -118,6 +145,7 @@ impl Program {
         let mut program = Program {
             units: Vec::new(),
             imports: HashMap::new(),
+            resolved: HashMap::new(),
         };
         let mut by_name: HashMap<String, Option<FileId>> = HashMap::new();
         let mut queue = VecDeque::new();
@@ -131,23 +159,22 @@ impl Program {
         loop {
             while let Some(file) = queue.pop_front() {
                 let unit = &program.units[file.0 as usize];
-                let requests: Vec<(usize, String)> = unit
+                let requests: Vec<(usize, String, String)> = unit
                     .ast
                     .ast()
                     .items
                     .iter()
                     .filter_map(|item| match item {
                         TopItem::Import(import) => import.module.as_ref().ok().map(|module| {
-                            (
-                                import.span.start,
-                                resolve_module_path(&unit.module, unquote(module.value)),
-                            )
+                            let path = unquote(module.value);
+                            (import.span.start, path.to_string(), loader.resolve(&unit.module, path))
                         }),
                         _ => None,
                     })
                     .collect();
 
-                for (span_start, name) in requests {
+                for (span_start, path, name) in requests {
+                    program.resolved.insert((file, path), name.clone());
                     let known = by_name.contains_key(&name);
                     let target = match by_name.get(&name) {
                         Some(target) => *target,
@@ -177,13 +204,17 @@ impl Program {
         loader: &mut dyn SourceLoader,
         by_name: &mut HashMap<String, Option<FileId>>,
     ) -> Option<FileId> {
+        let pinned = (name.starts_with("std/") && name != PRELUDE)
+            .then(|| loader.std_module(name))
+            .flatten();
         let std_source = STD_MODULES
             .iter()
             .find(|(module, _)| *module == name)
-            .map(|(_, source)| *source);
+            .map(|(_, source)| (source.to_string(), format!("<{name}>")));
+        let std_source = pinned.or(std_source);
         let is_std = std_source.is_some();
         let (source, display_name) = match std_source {
-            Some(source) => (source.to_string(), format!("<{name}>")),
+            Some(found) => found,
             None if name.starts_with("std/") => {
                 by_name.insert(name.to_string(), None);
                 return None;
@@ -240,6 +271,16 @@ impl Program {
             .map(|index| FileId(index as u32))
     }
 
+    /// The module an import path of `file` names, as it was resolved when loading (or
+    /// would be, for a path no import has).
+    pub fn resolve(&self, file: FileId, path: &str) -> String {
+        let path = path.trim_matches('"');
+        match self.resolved.get(&(file, path.to_string())) {
+            Some(module) => module.clone(),
+            None => resolve_module_path(&self.unit(file).module, path),
+        }
+    }
+
     /// Every syntax error, by file.
     pub fn parse_errors(&self) -> impl Iterator<Item = (FileId, &ParseError)> + use<'_> {
         self.files().flat_map(move |file| {
@@ -277,27 +318,36 @@ pub(crate) fn unquote(literal: &str) -> &str {
 /// The module an import path names, seen from `importer`.
 ///
 /// - `std/...` is a std module.
+/// - `@name/...` is a module of a package, named as-is: a loader that knows packages
+///   maps the name to the package the importer depends on.
 /// - `./x` and `../x` are relative to the importing module's directory.
-/// - Anything else is relative to the root.
+/// - Anything else is relative to the root -- of the importer's package, when the
+///   importer is in one (`@jazz/a` importing `lib/b` gets `@jazz/lib/b`). A path never
+///   climbs out of the package it starts in.
 pub fn resolve_module_path(importer: &str, path: &str) -> String {
     let path = path.strip_suffix(".tm").unwrap_or(path);
-    if path.starts_with("std/") {
+    if path.starts_with("std/") || path.starts_with('@') {
         return path.to_string();
     }
+    // the importer's package, which `..` stops at
+    let package = importer.starts_with('@').then(|| importer.split('/').next().unwrap_or(importer));
 
     let mut segments: Vec<&str> = if path.starts_with("./") || path.starts_with("../") {
         let mut directory: Vec<&str> = importer.split('/').collect();
         directory.pop();
         directory
     } else {
-        Vec::new()
+        package.into_iter().collect()
     };
+    let floor = usize::from(package.is_some());
 
     for segment in path.split('/') {
         match segment {
             "" | "." => {}
             ".." => {
-                segments.pop();
+                if segments.len() > floor {
+                    segments.pop();
+                }
             }
             segment => segments.push(segment),
         }
@@ -315,5 +365,51 @@ mod tests {
         assert_eq!(resolve_module_path("songs/verse", "./chorus"), "songs/chorus");
         assert_eq!(resolve_module_path("songs/verse", "../lib/a.tm"), "lib/a");
         assert_eq!(resolve_module_path("songs/verse", "lib/a"), "lib/a");
+    }
+
+    #[test]
+    fn module_paths_in_packages() {
+        assert_eq!(resolve_module_path("main", "@jazz/ii-v"), "@jazz/ii-v");
+        assert_eq!(resolve_module_path("@jazz/voicing/drop2", "./close"), "@jazz/voicing/close");
+        assert_eq!(resolve_module_path("@jazz/voicing/drop2", "lib/a"), "@jazz/lib/a");
+        assert_eq!(resolve_module_path("@jazz/a", "../../../b"), "@jazz/b");
+        assert_eq!(resolve_module_path("@jazz/a", "std/chord"), "std/chord");
+    }
+
+    /// Serves `@pkg` modules and a std of its own.
+    struct Packages(MemoryLoader);
+
+    impl SourceLoader for Packages {
+        fn load(&mut self, module: &str) -> Option<String> {
+            self.0.load(module)
+        }
+
+        fn resolve(&self, importer: &str, path: &str) -> String {
+            // `@j` is package `jazz.v1`, from anywhere
+            match path.strip_prefix("@j/") {
+                Some(rest) => format!("@jazz.v1/{rest}"),
+                None => resolve_module_path(importer, path),
+            }
+        }
+
+        fn std_module(&mut self, module: &str) -> Option<(String, String)> {
+            (module == "std/theory").then(|| ("const PINNED = 1".to_string(), "pinned/theory.tm".to_string()))
+        }
+    }
+
+    #[test]
+    fn a_loader_resolves_packages_and_serves_std() {
+        let mut loader = Packages(MemoryLoader::new([
+            ("main", "import * from \"@j/a\"\nimport * from \"std/theory\""),
+            ("@jazz.v1/a", "import * from \"./b\""),
+            ("@jazz.v1/b", ""),
+        ]));
+        let program = Program::load("main", &mut loader);
+        let modules: Vec<&str> = program.units.iter().map(|unit| unit.module.as_str()).collect();
+        assert_eq!(modules, ["std/core", "main", "@jazz.v1/a", "std/theory", "@jazz.v1/b", "std/chord", "std/interval"]);
+        let theory = program.unit(program.file_of("std/theory").unwrap());
+        assert!(theory.is_std);
+        assert_eq!(theory.display_name, "pinned/theory.tm");
+        assert_eq!(program.resolve(FileId(1), "\"@j/a\""), "@jazz.v1/a");
     }
 }

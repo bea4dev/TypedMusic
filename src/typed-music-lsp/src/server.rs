@@ -26,6 +26,7 @@ use typed_music_ide::{
 };
 use typed_music_render::player::Player;
 use typed_music_render::{FileFonts, RenderOptions, Renderer};
+use typed_music_package::Project;
 use typed_music_semantics::{FileId, analyze};
 use typed_music_session::{Command as WorkerCommand, DiagnosticReport, Event, Report, SeverityReport, Session, Worker};
 
@@ -35,16 +36,46 @@ use crate::workspace::{Built, Document, Workspace, path_to_uri, uri_to_path};
 pub const COMMAND_RUN: &str = "typed-music.run";
 pub const COMMAND_PLAY: &str = "typed-music.play";
 pub const COMMAND_STOP: &str = "typed-music.stop";
+/// Fetches the packages of the project of a document (its URI is the argument).
+pub const COMMAND_FETCH: &str = "typed-music.fetch";
+
+/// The problems of a project that `typed-music fetch` mends: shown on the imports of
+/// packages, with the fetch as their code action.
+const FETCH_PROBLEMS: &[&str] = &["package.not_fetched", "package.lock_out_of_date", "package.lock_invalid"];
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
 /// What the workers report, tagged with their root.
 type Events = (Sender<(PathBuf, Event)>, Receiver<(PathBuf, Event)>);
 
+/// How fetches running on their own threads end, by root.
+type FetchResult = Result<Vec<Text>, Text>;
+type Fetches = (Sender<(PathBuf, FetchResult)>, Receiver<(PathBuf, FetchResult)>);
+
 struct RootWorker {
     worker: Worker,
     /// `SetDocument` / `CloseDocument` commands sent: a report with fewer is stale.
     sent_edits: u64,
+    /// The project the worker's loader was made from.
+    project: ProjectKey,
+}
+
+/// What tells one reading of a project from another, for a worker's loader.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ProjectKey {
+    problems: Vec<String>,
+    packages: Vec<PathBuf>,
+}
+
+impl ProjectKey {
+    fn of(project: &Project) -> ProjectKey {
+        let mut packages = project.package_dirs();
+        packages.sort();
+        ProjectKey {
+            problems: project.problems.iter().map(|problem| problem.key.to_string()).collect(),
+            packages,
+        }
+    }
 }
 
 struct Server {
@@ -52,6 +83,9 @@ struct Server {
     workspace: Workspace,
     workers: HashMap<PathBuf, RootWorker>,
     events: Events,
+    fetches: Fetches,
+    /// The roots being fetched.
+    fetching: HashSet<PathBuf>,
     catalog: Catalog,
     language: String,
     hints: HintOptions,
@@ -119,6 +153,8 @@ pub fn serve(connection: Connection) -> Result<(), Error> {
         workspace: Workspace::new(),
         workers: HashMap::new(),
         events: crossbeam_channel::unbounded(),
+        fetches: crossbeam_channel::unbounded(),
+        fetching: HashSet::new(),
         catalog: Catalog::for_language(&language),
         language,
         hints,
@@ -174,7 +210,12 @@ fn capabilities() -> ServerCapabilities {
             work_done_progress_options: WorkDoneProgressOptions::default(),
         })),
         execute_command_provider: Some(ExecuteCommandOptions {
-            commands: vec![COMMAND_RUN.to_string(), COMMAND_PLAY.to_string(), COMMAND_STOP.to_string()],
+            commands: vec![
+                COMMAND_RUN.to_string(),
+                COMMAND_PLAY.to_string(),
+                COMMAND_STOP.to_string(),
+                COMMAND_FETCH.to_string(),
+            ],
             work_done_progress_options: WorkDoneProgressOptions::default(),
         }),
         semantic_tokens_provider: Some(SemanticTokensServerCapabilities::SemanticTokensOptions(SemanticTokensOptions {
@@ -202,6 +243,7 @@ impl Server {
         loop {
             let receiver = self.connection.receiver.clone();
             let events = self.events.1.clone();
+            let fetches = self.fetches.1.clone();
             select! {
                 recv(receiver) -> message => match message {
                     Ok(Message::Request(request)) => {
@@ -222,6 +264,9 @@ impl Server {
                 },
                 recv(events) -> event => if let Ok((root, event)) = event {
                     self.event(root, event);
+                },
+                recv(fetches) -> fetched => if let Ok((root, outcome)) = fetched {
+                    self.fetched(root, outcome);
                 },
                 default(Duration::from_millis(if self.player.is_some() { 100 } else { 200 })) => {}
             }
@@ -323,10 +368,10 @@ impl Server {
         let mut document = Document::new(text, path.clone());
         document.version = version;
         self.workspace.documents.insert(uri.as_str().to_string(), document);
-        if self.workspace.is_std_file(&path) {
+        if self.workspace.is_library_file(&path) {
             return;
         }
-        self.ensure_worker(&Workspace::root_of(&path));
+        self.ensure_worker(&self.workspace.root_of(&path));
         self.sync(&path);
         self.check_around(&path);
     }
@@ -348,7 +393,7 @@ impl Server {
             }
         }
         let path = document.path.clone();
-        if self.workspace.is_std_file(&path) {
+        if self.workspace.is_library_file(&path) {
             return;
         }
         self.sync(&path);
@@ -358,7 +403,7 @@ impl Server {
     fn close(&mut self, uri: Uri) {
         let Some(document) = self.workspace.documents.remove(uri.as_str()) else { return };
         for (root, worker) in self.workers.iter_mut() {
-            if let Some(module) = Workspace::module_in(root, &document.path) {
+            if let Some(module) = self.workspace.module_of(root, &document.path) {
                 worker.worker.send(WorkerCommand::CloseDocument { module });
                 worker.sent_edits += 1;
             }
@@ -372,17 +417,30 @@ impl Server {
     }
 
     fn ensure_worker(&mut self, root: &Path) {
-        if self.workers.contains_key(root) {
-            return;
+        let project = self.workspace.project(root);
+        let key = ProjectKey::of(&project);
+        match self.workers.get(root) {
+            Some(worker) if worker.project == key => return,
+            // the project changed: a worker with a new loader
+            Some(_) => {
+                if let Some(old) = self.workers.remove(root) {
+                    old.worker.send(WorkerCommand::Cancel);
+                }
+            }
+            None => {}
         }
-        let mut session = Session::on_disk(root);
+        let mut session = Session::new(Box::new(project.loader()));
         session.language = self.language.clone();
         let sender = self.events.0.clone();
         let tag = root.to_path_buf();
         let worker = Worker::spawn(session, move |event| {
             let _ = sender.send((tag.clone(), event));
         });
-        let mut state = RootWorker { worker, sent_edits: 0 };
+        let mut state = RootWorker {
+            worker,
+            sent_edits: 0,
+            project: key,
+        };
         // the open documents under the new root
         for (module, document) in self.workspace.documents_under(root) {
             state.worker.send(WorkerCommand::SetDocument {
@@ -403,7 +461,7 @@ impl Server {
             return;
         };
         for (root, worker) in self.workers.iter_mut() {
-            if let Some(module) = Workspace::module_in(root, path) {
+            if let Some(module) = self.workspace.module_of(root, path) {
                 worker.worker.send(WorkerCommand::SetDocument {
                     module,
                     text: text.clone(),
@@ -415,12 +473,18 @@ impl Server {
 
     /// Checks a document, and the other open documents of its root (they may import it).
     fn check_around(&mut self, path: &Path) {
-        let root = Workspace::root_of(path);
-        let Some(module) = Workspace::module_in(&root, path) else { return };
+        if self.workspace.is_library_file(path) {
+            return;
+        }
+        let root = self.workspace.root_of(path);
+        // a manifest edited, a lock written, packages fetched since
+        self.ensure_worker(&root);
+        let Some(module) = self.workspace.module_of(&root, path) else { return };
         let mut entries = vec![module.clone()];
         for document in self.workspace.documents.values() {
-            if Workspace::root_of(&document.path) == root
-                && let Some(other) = Workspace::module_in(&root, &document.path)
+            if !self.workspace.is_library_file(&document.path)
+                && self.workspace.root_of(&document.path) == root
+                && let Some(other) = self.workspace.module_of(&root, &document.path)
                 && other != module
             {
                 entries.push(other);
@@ -481,7 +545,7 @@ impl Server {
 
     /// Publishes the diagnostics a report has about its entry file.
     fn publish(&mut self, root: &Path, report: &Report) {
-        let path = root.join(format!("{}.{}", report.entry, typed_music_semantics::program::EXTENSION));
+        let Some(path) = self.workspace.module_file(root, &report.entry) else { return };
         let Some(uri) = path_to_uri(&path) else { return };
         let Some(document) = self.workspace.documents.get(uri.as_str()) else { return };
         let own: Vec<DiagnosticReport> = report
@@ -490,7 +554,8 @@ impl Server {
             .filter(|diagnostic| diagnostic.location.module == report.entry)
             .cloned()
             .collect();
-        let diagnostics = own.iter().map(|diagnostic| self.diagnostic(root, document, diagnostic)).collect();
+        let mut diagnostics = self.project_diagnostics(root, document);
+        diagnostics.extend(own.iter().map(|diagnostic| self.diagnostic(root, document, diagnostic)));
         self.published.insert(uri.as_str().to_string(), own);
         self.notify::<PublishDiagnostics>(PublishDiagnosticsParams {
             uri,
@@ -529,16 +594,34 @@ impl Server {
         }
     }
 
-    /// A location from a report: in an open document, a file under `root`, or std.
+    /// What is wrong with the project of a document, as diagnostics: on the imports of
+    /// packages when fetching mends it, else at the top of the file.
+    fn project_diagnostics(&self, root: &Path, document: &Document) -> Vec<Diagnostic> {
+        let project = self.workspace.project(root);
+        let mut diagnostics = Vec::new();
+        for problem in &project.problems {
+            let ranges: Vec<std::ops::Range<usize>> = if FETCH_PROBLEMS.contains(&problem.key.as_ref()) {
+                package_imports(&document.text)
+            } else {
+                std::iter::once(0..0).collect()
+            };
+            for span in ranges {
+                diagnostics.push(Diagnostic {
+                    range: range(document, span),
+                    severity: Some(DiagnosticSeverity::ERROR),
+                    code: Some(NumberOrString::String(problem.key.to_string())),
+                    source: Some("typed-music".to_string()),
+                    message: self.say(problem.clone()),
+                    ..Diagnostic::default()
+                });
+            }
+        }
+        diagnostics
+    }
+
+    /// A location from a report: in an open document, a file of the project, or std.
     fn report_location(&self, root: &Path, location: &typed_music_session::Location) -> Option<Location> {
-        let path = if location.module.starts_with("std/") {
-            self.workspace
-                .std_dir
-                .as_ref()?
-                .join(format!("{}.{}", location.module, typed_music_semantics::program::EXTENSION))
-        } else {
-            root.join(format!("{}.{}", location.module, typed_music_semantics::program::EXTENSION))
-        };
+        let path = self.workspace.module_file(root, &location.module)?;
         let uri = path_to_uri(&path)?;
         let text = self.workspace.text_of(&path)?;
         let index = LineIndex::new(&text);
@@ -594,11 +677,7 @@ impl Server {
         self.playbacks += 1;
         let id = self.playbacks;
         let started = playback::timeline(id, score, |module| {
-            let path = if module.starts_with("std/") {
-                self.workspace.std_dir.as_ref()?.join(format!("{module}.{}", typed_music_semantics::program::EXTENSION))
-            } else {
-                root.join(format!("{module}.{}", typed_music_semantics::program::EXTENSION))
-            };
+            let path = self.workspace.module_file(root, module)?;
             let uri = path_to_uri(&path)?;
             let version = self.workspace.documents.get(uri.as_str()).map(|document| document.version);
             Some(SourceText {
@@ -646,8 +725,12 @@ impl Server {
         }
         let uri = argument(0).ok_or("the command needs the document's URI")?;
         let path = uri.parse::<Uri>().ok().and_then(|uri| uri_to_path(&uri)).ok_or("not a file URI")?;
-        let root = Workspace::root_of(&path);
-        let entry = Workspace::module_in(&root, &path).ok_or("not a TypedMusic file")?;
+        let root = self.workspace.root_of(&path);
+        if params.command == COMMAND_FETCH {
+            self.fetch(root);
+            return Ok(None);
+        }
+        let entry = self.workspace.module_of(&root, &path).ok_or("not a TypedMusic file")?;
         self.ensure_worker(&root);
         self.stop_playing();
         self.printed.clear();
@@ -669,6 +752,53 @@ impl Server {
             worker.worker.send(command);
         }
         Ok(None)
+    }
+
+    /// Fetches the packages of the project at `root` on a thread of its own: it goes to
+    /// the network, which the server does not wait on.
+    fn fetch(&mut self, root: PathBuf) {
+        if !root.join(typed_music_package::MANIFEST).is_file() {
+            self.show(MessageType::WARNING, self.say(Text::key("package.no_manifest").arg("dir", root.display())));
+            return;
+        }
+        if !self.fetching.insert(root.clone()) {
+            return;
+        }
+        self.show(MessageType::INFO, self.say(Text::key("lsp.fetching")));
+        let sender = self.fetches.0.clone();
+        std::thread::spawn(move || {
+            let outcome = match typed_music_package::cache_root() {
+                Some(cache) => {
+                    let mut git = typed_music_package::Git { cache: cache.clone() };
+                    typed_music_package::commands::fetch(&root, &mut git, &cache)
+                }
+                None => Err(Text::key("package.no_cache")),
+            };
+            let _ = sender.send((root, outcome));
+        });
+    }
+
+    fn fetched(&mut self, root: PathBuf, outcome: FetchResult) {
+        self.fetching.remove(&root);
+        match outcome {
+            Ok(lines) => {
+                let text: Vec<String> = lines.into_iter().map(|line| self.say(line)).collect();
+                self.show(MessageType::INFO, text.join("\n"));
+            }
+            Err(problem) => self.show(MessageType::ERROR, self.say(problem)),
+        }
+        // check the open documents of the project with what was fetched
+        let paths: Vec<PathBuf> = self
+            .workspace
+            .documents
+            .values()
+            .filter(|document| !self.workspace.is_library_file(&document.path))
+            .filter(|document| self.workspace.root_of(&document.path) == root)
+            .map(|document| document.path.clone())
+            .collect();
+        if let Some(path) = paths.first() {
+            self.check_around(path);
+        }
     }
 
     // ---- queries -------------------------------------------------------------------
@@ -771,7 +901,7 @@ impl Server {
             .workspace
             .documents
             .iter()
-            .filter(|(_, document)| Some(&document.path) != this.as_ref() && !self.workspace.is_std_file(&document.path))
+            .filter(|(_, document)| Some(&document.path) != this.as_ref() && !self.workspace.is_library_file(&document.path))
             .map(|(uri, _)| uri.clone())
             .collect();
         for other in others {
@@ -996,10 +1126,27 @@ impl Server {
     fn code_action(&mut self, params: CodeActionParams) -> Result<Option<CodeActionResponse>, String> {
         let uri = params.text_document.uri;
         let Some(document) = self.workspace.documents.get(uri.as_str()) else { return Ok(None) };
-        let Some(reports) = self.published.get(uri.as_str()) else { return Ok(Some(Vec::new())) };
-        let root = Workspace::root_of(&document.path);
-        let wanted = offset(document, params.range.start)..offset(document, params.range.end);
+        let root = self.workspace.root_of(&document.path);
         let mut actions = Vec::new();
+        let fetch_mends = params.context.diagnostics.iter().find(|diagnostic| {
+            matches!(&diagnostic.code, Some(NumberOrString::String(code)) if FETCH_PROBLEMS.contains(&code.as_str()))
+        });
+        if let Some(diagnostic) = fetch_mends {
+            actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+                title: self.say(Text::key("lsp.fetch_packages")),
+                kind: Some(CodeActionKind::QUICKFIX),
+                diagnostics: Some(vec![diagnostic.clone()]),
+                command: Some(lsp_types::Command {
+                    title: self.say(Text::key("lsp.fetch_packages")),
+                    command: COMMAND_FETCH.to_string(),
+                    arguments: Some(vec![Value::from(uri.as_str())]),
+                }),
+                is_preferred: Some(true),
+                ..CodeAction::default()
+            }));
+        }
+        let Some(reports) = self.published.get(uri.as_str()) else { return Ok(Some(actions)) };
+        let wanted = offset(document, params.range.start)..offset(document, params.range.end);
         for report in reports {
             let span = report.location.start..report.location.end;
             if span.end < wanted.start || wanted.end < span.start {
@@ -1033,7 +1180,7 @@ impl Server {
 
     fn code_lens(&mut self, params: CodeLensParams) -> Result<Option<Vec<CodeLens>>, String> {
         let uri = params.text_document.uri;
-        if uri_to_path(&uri).is_some_and(|path| self.workspace.is_std_file(&path)) {
+        if uri_to_path(&uri).is_some_and(|path| self.workspace.is_library_file(&path)) {
             return Ok(Some(Vec::new()));
         }
         Ok(self.with_ide(&uri, None, |ide, built, document| {
@@ -1135,6 +1282,22 @@ impl Server {
 }
 
 // ---- conversions --------------------------------------------------------------------
+
+/// The spans of the package paths (`"@jazz/ii-v"`) in the import lines of a text.
+fn package_imports(text: &str) -> Vec<std::ops::Range<usize>> {
+    let mut spans = Vec::new();
+    let mut line_start = 0;
+    for line in text.split_inclusive('\n') {
+        if line.trim_start().starts_with("import")
+            && let Some(start) = line.find("\"@")
+        {
+            let end = line[start + 1..].find('"').map_or(line.trim_end().len(), |end| start + end + 2);
+            spans.push(line_start + start..line_start + end);
+        }
+        line_start += line.len();
+    }
+    spans
+}
 
 fn offset(document: &Document, position: Position) -> usize {
     document.index.offset(

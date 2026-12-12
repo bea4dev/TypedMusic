@@ -28,6 +28,10 @@
 //! assert!(analysis.errors.is_empty(), "{:?}", analysis.errors);
 //! ```
 
+/// The version of the language: of the compiler and of the prelude, `std/core`. A
+/// project's `typed-music = "..."` requirement is checked against it.
+pub const LANGUAGE_VERSION: &str = env!("CARGO_PKG_VERSION");
+
 pub mod error;
 pub mod program;
 pub mod rational;

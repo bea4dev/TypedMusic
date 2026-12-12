@@ -8,6 +8,7 @@ members = [
   "src/typed-music-grammar",
   "src/typed-music-ide",
   "src/typed-music-lsp",
+  "src/typed-music-package",
   "src/typed-music-parser",
   "src/typed-music-render",
   "src/typed-music-session",

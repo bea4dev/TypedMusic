@@ -38,7 +38,7 @@ mod workspace;
 
 use std::process::ExitCode;
 
-pub use server::{COMMAND_PLAY, COMMAND_RUN, COMMAND_STOP};
+pub use server::{COMMAND_FETCH, COMMAND_PLAY, COMMAND_RUN, COMMAND_STOP};
 
 /// Serves on standard input and output until the client says `exit`.
 pub fn serve_stdio() -> ExitCode {

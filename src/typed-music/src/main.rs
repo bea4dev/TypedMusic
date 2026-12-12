@@ -6,14 +6,20 @@
 //! typed-music export song.tm -o song.mid|song.wav [--rate 48000]
 //! typed-music fmt    [--check] [song.tm ...]
 //! typed-music lsp
+//! typed-music init   [dir]
+//! typed-music add    <git-url> [--name jazz] [--version 1.2] [--path dir]
+//! typed-music fetch
+//! typed-music update [name ...]
 //! ```
 //!
 //! `fmt` rewrites the files in place (with `--check`, only says which are not formatted;
 //! with no file, formats standard input to standard output). `lsp` is the language server,
 //! talking LSP over standard input and output.
 //!
-//! The file's directory is the root modules are found from (`import ... from "lib/x"` is
-//! `lib/x.tm` next to it), and SoundFont paths are relative to it too. Diagnostics go to
+//! The root modules are found from is the project's: the nearest directory above the file
+//! with a `typed-music.toml`, else the file's own directory (`import ... from "lib/x"` is
+//! `lib/x.tm` there). SoundFont paths are relative to it too. `init`, `add`, `fetch` and
+//! `update` work on the project of the current directory: see `typed-music-package`. Diagnostics go to
 //! standard error, what the program prints to standard output. `--format json` prints
 //! the whole report as one JSON object instead, for editors and AIs.
 //!
@@ -25,6 +31,7 @@ use std::process::ExitCode;
 
 use typed_music_diagnostics::{Catalog, Message, language_from_locale};
 use typed_music_eval::{Host, Score};
+use typed_music_package::Project;
 use typed_music_render::{FileFonts, RenderOptions, Renderer};
 use typed_music_session::{Report, Session};
 
@@ -37,6 +44,12 @@ commands:
   export   run its `main` and write what it plays to a .mid or .wav file
   fmt      format files in place (`--check`: only report); no file: stdin to stdout
   lsp      run the language server on standard input and output
+
+project commands (in the directory of typed-music.toml, or below it):
+  init     write a typed-music.toml here (pinning this toolchain and its std)
+  add      add a package from a git repository: add <url> [--name n] [--version v] [--path dir]
+  fetch    fetch the packages typed-music.toml asks for, and write typed-music.lock
+  update   move packages (all, or those named) to their newest compatible versions
 
 options:
   --format text|json    how to report (default: text)
@@ -69,6 +82,7 @@ fn main() -> ExitCode {
     match args.first().map(String::as_str) {
         Some("fmt") => return format_files(&args[1..]),
         Some("lsp") => return typed_music_lsp::serve_stdio(),
+        Some(command @ ("init" | "add" | "fetch" | "update")) => return project_command(command, &args[1..]),
         _ => {}
     }
     let options = match parse(&args) {
@@ -93,19 +107,15 @@ fn main() -> ExitCode {
         );
         return ExitCode::from(2);
     }
-    let root = options
-        .file
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or(Path::new("."))
-        .to_path_buf();
-    let module = options
-        .file
-        .file_stem()
-        .map(|stem| stem.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let file = std::path::absolute(&options.file).unwrap_or_else(|_| options.file.clone());
+    let project = Project::of_file(&file);
+    for problem in &project.problems {
+        eprintln!("typed-music: {}", say(problem.clone()));
+    }
+    let root = project.root.clone();
+    let module = project.module_of(&file).unwrap_or_default();
 
-    let report = evaluate(&options, &root, &module);
+    let report = evaluate(&options, &project, &module);
 
     if options.json {
         println!(
@@ -268,6 +278,87 @@ fn format_files(args: &[String]) -> ExitCode {
     status
 }
 
+/// `typed-music init|add|fetch|update ...`
+fn project_command(command: &str, args: &[String]) -> ExitCode {
+    use typed_music_package::commands;
+
+    let catalog = Catalog::for_language(&system_language());
+    let say = |message: &Message| catalog.render(message);
+    let usage = |problem: &str| {
+        eprintln!("typed-music: {problem}\n");
+        eprint!("{USAGE}");
+        ExitCode::from(2)
+    };
+    let here = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let cache = || typed_music_package::cache_root().ok_or_else(|| Message::key("package.no_cache"));
+
+    let outcome = match command {
+        "init" => match args {
+            [] => commands::init(&here),
+            [dir] if !dir.starts_with('-') => commands::init(Path::new(dir)),
+            _ => return usage("`init` takes at most a directory"),
+        },
+        "fetch" if !args.is_empty() => return usage("`fetch` takes no arguments"),
+        "add" => {
+            let mut url = None;
+            let mut name = None;
+            let mut version = None;
+            let mut path = None;
+            let mut args = args.iter();
+            while let Some(arg) = args.next() {
+                let slot = match arg.as_str() {
+                    "--name" => &mut name,
+                    "--version" => &mut version,
+                    "--path" => &mut path,
+                    other if other.starts_with('-') => return usage(&format!("unknown option `{other}`")),
+                    other => {
+                        if url.replace(other.to_string()).is_some() {
+                            return usage("give one repository URL");
+                        }
+                        continue;
+                    }
+                };
+                match args.next() {
+                    Some(value) => *slot = Some(value.clone()),
+                    None => return usage(&format!("`{arg}` needs a value")),
+                }
+            }
+            let Some(url) = url else { return usage("which repository? `add <git-url>`") };
+            let root = Project::root_of(&here);
+            cache().and_then(|cache| {
+                let mut git = typed_music_package::Git { cache: cache.clone() };
+                commands::add(&root, &url, name.as_deref(), path.as_deref(), version.as_deref(), &mut git, &cache)
+            })
+        }
+        _ => {
+            if let Some(option) = args.iter().find(|arg| arg.starts_with('-')) {
+                return usage(&format!("unknown option `{option}`"));
+            }
+            let root = Project::root_of(&here);
+            cache().and_then(|cache| {
+                let mut git = typed_music_package::Git { cache: cache.clone() };
+                if command == "fetch" {
+                    commands::fetch(&root, &mut git, &cache)
+                } else {
+                    commands::update(&root, args, &mut git, &cache)
+                }
+            })
+        }
+    };
+    match outcome {
+        Ok(lines) => {
+            for line in &lines {
+                eprintln!("{}", say(line));
+            }
+            ExitCode::SUCCESS
+        }
+        Err(problem) => {
+            eprintln!("typed-music: {}", say(&problem));
+            ExitCode::from(1)
+        }
+    }
+}
+
 /// What the program prints, as it prints it.
 struct Terminal {
     echo: bool,
@@ -283,9 +374,9 @@ impl Host for Terminal {
     }
 }
 
-fn evaluate(options: &Options, root: &Path, module: &str) -> Report {
+fn evaluate(options: &Options, project: &Project, module: &str) -> Report {
     typed_music_eval::with_stack(|| {
-        let mut session = Session::on_disk(root);
+        let mut session = Session::new(Box::new(project.loader()));
         session.language = options.language.clone();
         match options.action {
             Action::Check => session.check(module, None),

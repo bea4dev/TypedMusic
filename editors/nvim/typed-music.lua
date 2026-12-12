@@ -7,6 +7,8 @@
 --   :TypedMusicRun          run `main` of the current file (also the "▶ Run" lens)
 --   :TypedMusicPlay [NAME]  play a chords/phrase constant (default: the word under the cursor)
 --   :TypedMusicStop         stop playing
+--   :TypedMusicFetch        fetch the packages typed-music.toml asks for (also a code
+--                           action on an import of a package that is not fetched)
 --
 -- Formatting happens on save. Hover (K), go to definition, rename, code actions (the
 -- candidates for `?`), completion, inlay hints and semantic highlighting come from the
@@ -228,9 +230,25 @@ end
 vim.lsp.config('typed_music', {
   cmd = { binary(), 'lsp' },
   filetypes = { 'typedmusic' },
-  -- every file is the root of its own imports, as on the command line
+  -- the project's root, as on the command line: the directory of typed-music.toml,
+  -- else the file's own
   root_dir = function(bufnr, on_dir)
-    on_dir(vim.fs.dirname(vim.api.nvim_buf_get_name(bufnr)))
+    local name = vim.api.nvim_buf_get_name(bufnr)
+    local env = vim.env.TYPED_MUSIC_CACHE
+    local cache = (env and env ~= '') and env
+      or vim.fs.joinpath(
+        (vim.env.XDG_CACHE_HOME and vim.env.XDG_CACHE_HOME ~= '') and vim.env.XDG_CACHE_HOME
+          or vim.fs.joinpath(vim.env.HOME or '', '.cache'),
+        'typed-music'
+      )
+    if vim.startswith(name, cache .. '/') then
+      -- std or a package, opened from "go to definition": the server that led there
+      local c = vim.lsp.get_clients({ name = 'typed_music' })[1]
+      if c and c.root_dir then
+        return on_dir(c.root_dir)
+      end
+    end
+    on_dir(vim.fs.root(bufnr, 'typed-music.toml') or vim.fs.dirname(name))
   end,
   capabilities = capabilities,
   handlers = handlers,
@@ -270,6 +288,10 @@ vim.api.nvim_create_user_command('TypedMusicStop', function()
   stop_highlighting()
   exec('typed-music.stop', {})
 end, { desc = 'Stop playing' })
+
+vim.api.nvim_create_user_command('TypedMusicFetch', function()
+  exec('typed-music.fetch', { vim.uri_from_bufnr(0) })
+end, { desc = 'Fetch the packages of this TypedMusic project' })
 
 vim.api.nvim_create_autocmd('FileType', {
   group = vim.api.nvim_create_augroup('user-typed-music', { clear = true }),

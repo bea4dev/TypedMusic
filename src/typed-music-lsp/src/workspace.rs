@@ -1,13 +1,16 @@
 //! The documents the editor has open, where they are, and the programs they make.
 //!
-//! A file's directory is the root its imports are found from, as with the command line:
-//! `song.tm` is module `song` of its directory, and `import "lib/x"` is `lib/x.tm` next
-//! to it. An open document stands in for its file in every root above it, so unsaved
-//! edits to `lib/x.tm` are seen by `song.tm`.
+//! A file's root is its project's, as with the command line: the nearest directory above
+//! it with a `typed-music.toml`, else its own directory. `song.tm` is module `song` of
+//! its root, and `import "lib/x"` is `lib/x.tm` there. An open document stands in for
+//! its file in every root above it, so unsaved edits to `lib/x.tm` are seen by
+//! `song.tm`. The packages a project uses are where its lock says, in the package cache;
+//! their files, opened from "go to definition", belong to the project that led there.
 //!
-//! The std modules have no files; they are written once to a cache directory so that
-//! "go to definition" can open them.
+//! The compiled-in std modules have no files; they are written once to a cache
+//! directory so that "go to definition" can open them.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -15,7 +18,8 @@ use std::str::FromStr;
 use lsp_types::Uri;
 use typed_music_ide::LineIndex;
 use typed_music_semantics::program::{EXTENSION, STD_MODULES};
-use typed_music_semantics::{FileId, FileSystemLoader, Program, SourceLoader};
+use typed_music_package::{Project, ProjectLoader, Stamp};
+use typed_music_semantics::{FileId, Program, SourceLoader};
 
 pub struct Document {
     pub text: String,
@@ -55,6 +59,10 @@ pub struct Workspace {
     pub documents: HashMap<String, Document>,
     /// Where the std modules are written, if that worked.
     pub std_dir: Option<PathBuf>,
+    /// The projects read so far, by root, and when their files were read.
+    projects: RefCell<HashMap<PathBuf, (Project, Stamp)>>,
+    /// The package directories those projects use, and the root of the project.
+    owners: RefCell<HashMap<PathBuf, PathBuf>>,
 }
 
 /// The module name the std entry program is given; it imports every std module.
@@ -65,12 +73,69 @@ impl Workspace {
         Workspace {
             documents: HashMap::new(),
             std_dir: write_std(),
+            projects: RefCell::new(HashMap::new()),
+            owners: RefCell::new(HashMap::new()),
         }
     }
 
-    /// The root a file's program is found from: its directory.
-    pub fn root_of(path: &Path) -> PathBuf {
-        path.parent().map(Path::to_path_buf).unwrap_or_default()
+    /// The project at `root`, read again when its manifest or lock changed, or when it
+    /// was waiting for packages to be fetched.
+    pub fn project(&self, root: &Path) -> Project {
+        let stamp = Project::stamp(root);
+        if let Some((project, read)) = self.projects.borrow().get(root)
+            && *read == stamp
+            && !project.needs_fetch
+        {
+            return project.clone();
+        }
+        let project = Project::open(root);
+        let mut owners = self.owners.borrow_mut();
+        for dir in project.package_dirs() {
+            owners.insert(dir, root.to_path_buf());
+        }
+        self.projects.borrow_mut().insert(root.to_path_buf(), (project.clone(), stamp));
+        project
+    }
+
+    /// The root of the project a file belongs to: the one using the package it is in,
+    /// else the nearest directory above it with a `typed-music.toml`, else its own.
+    pub fn root_of(&self, path: &Path) -> PathBuf {
+        if let Some(root) = self.owner_of(path) {
+            return root;
+        }
+        Project::root_of(path.parent().unwrap_or(Path::new("")))
+    }
+
+    fn owner_of(&self, path: &Path) -> Option<PathBuf> {
+        self.owners
+            .borrow()
+            .iter()
+            .find(|(dir, _)| path.starts_with(dir))
+            .map(|(_, root)| root.clone())
+    }
+
+    /// The module a file is in the project at `root`: `lib/x` for `<root>/lib/x.tm`,
+    /// `@jazz/ii-v` for a file of package `jazz`.
+    pub fn module_of(&self, root: &Path, path: &Path) -> Option<String> {
+        self.project(root).module_of(path)
+    }
+
+    /// The file a module of the project at `root` is.
+    pub fn module_file(&self, root: &Path, module: &str) -> Option<PathBuf> {
+        if let Some(path) = self.project(root).module_path(module) {
+            return Some(path);
+        }
+        // the compiled-in std
+        module
+            .starts_with("std/")
+            .then(|| self.std_dir.as_ref().map(|dir| dir.join(format!("{module}.{EXTENSION}"))))
+            .flatten()
+    }
+
+    /// Whether a file is a library's -- std's or a fetched package's -- rather than one
+    /// the user works on: it is not checked, and has no lenses.
+    pub fn is_library_file(&self, path: &Path) -> bool {
+        self.is_std_file(path) || self.owner_of(path).is_some()
     }
 
     /// The module a file is under `root`: `lib/x` for `<root>/lib/x.tm`.
@@ -88,12 +153,13 @@ impl Workspace {
         self.std_dir.as_ref().is_some_and(|dir| path.starts_with(dir))
     }
 
-    /// The open documents under `root`, by module.
+    /// The open documents of the project at `root`, by module.
     pub fn documents_under(&self, root: &Path) -> HashMap<String, &Document> {
+        let project = self.project(root);
         self.documents
             .values()
-            .filter(|document| !self.is_std_file(&document.path))
-            .filter_map(|document| Some((Workspace::module_in(root, &document.path)?, document)))
+            .filter(|document| !self.is_library_file(&document.path))
+            .filter_map(|document| Some((project.module_of(&document.path)?, document)))
             .collect()
     }
 
@@ -113,8 +179,9 @@ impl Workspace {
                 root: dir.clone(),
             });
         }
-        let root = Workspace::root_of(path);
-        let module = Workspace::module_in(&root, path)?;
+        let root = self.root_of(path);
+        let project = self.project(&root);
+        let module = project.module_of(path)?;
         let mut texts: HashMap<String, String> = self
             .documents_under(&root)
             .into_iter()
@@ -125,7 +192,7 @@ impl Workspace {
         }
         let mut loader = Overlay {
             texts,
-            disk: FileSystemLoader { root: root.clone() },
+            disk: project.loader(),
         };
         let program = Program::load(&module, &mut loader);
         let file = program.file_of(&module)?;
@@ -135,10 +202,10 @@ impl Workspace {
     /// Where a file of a program is on disk.
     pub fn path_of(&self, built: &Built, file: FileId) -> Option<PathBuf> {
         let unit = built.program.unit(file);
-        if unit.is_std {
+        if unit.is_std && self.std_dir.as_ref() == Some(&built.root) {
             return self.std_dir.as_ref().map(|dir| dir.join(format!("{}.{EXTENSION}", unit.module)));
         }
-        Some(built.root.join(format!("{}.{EXTENSION}", unit.module)))
+        self.module_file(&built.root, &unit.module)
     }
 
     pub fn uri_of(&self, built: &Built, file: FileId) -> Option<Uri> {
@@ -156,10 +223,10 @@ impl Workspace {
     }
 }
 
-/// Open documents over the files of a root.
+/// Open documents over the files of a project.
 struct Overlay {
     texts: HashMap<String, String>,
-    disk: FileSystemLoader,
+    disk: ProjectLoader,
 }
 
 impl SourceLoader for Overlay {
@@ -172,6 +239,14 @@ impl SourceLoader for Overlay {
 
     fn display_name(&self, module: &str) -> String {
         self.disk.display_name(module)
+    }
+
+    fn resolve(&self, importer: &str, path: &str) -> String {
+        self.disk.resolve(importer, path)
+    }
+
+    fn std_module(&mut self, module: &str) -> Option<(String, String)> {
+        self.disk.std_module(module)
     }
 }
 

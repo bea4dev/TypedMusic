@@ -38,6 +38,14 @@ impl SourceLoader for Overlay<'_> {
     fn display_name(&self, module: &str) -> String {
         self.base.display_name(module)
     }
+
+    fn resolve(&self, importer: &str, path: &str) -> String {
+        self.base.resolve(importer, path)
+    }
+
+    fn std_module(&mut self, module: &str) -> Option<(String, String)> {
+        self.base.std_module(module)
+    }
 }
 
 /// Keeps what the program plays and prints, and passes it on.

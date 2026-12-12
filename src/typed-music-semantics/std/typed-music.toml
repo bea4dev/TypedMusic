@@ -1,0 +1,6 @@
+# The std library as a package: what a project that pins another version of std than
+# the one its toolchain has compiled in fetches. Versions are the repository's
+# `std-v<version>` tags; `std/core` is not part of it (it comes with the toolchain).
+[package]
+name = "std"
+typed-music = "0.1"

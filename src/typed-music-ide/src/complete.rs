@@ -283,7 +283,7 @@ impl<'a, 'ast> Ide<'a, 'ast> {
         if line.contains('{') && !line.contains('}') || line.contains('{') && line.rfind('{') > line.rfind('}') {
             let rest_of_line = &source[offset..source[offset..].find('\n').map(|at| offset + at).unwrap_or(source.len())];
             let module = rest_of_line.split("from").nth(1)?.trim().trim_matches('"');
-            let module = typed_music_semantics::program::resolve_module_path(&self.analysis.program.unit(file).module, module);
+            let module = self.analysis.program.resolve(file, module);
             let target = self.analysis.program.file_of(&module)?;
             let scope = self.analysis.scopes.module(target);
             let mut names: Vec<(&str, SymbolId)> = scope.own.iter().map(|(name, id)| (*name, *id)).collect();

@@ -9,6 +9,7 @@ typed-music-diagnostics = { path = "../typed-music-diagnostics" }
 typed-music-eval = { path = "../typed-music-eval" }
 typed-music-format = { path = "../typed-music-format" }
 typed-music-ide = { path = "../typed-music-ide" }
+typed-music-package = { path = "../typed-music-package" }
 typed-music-render = { path = "../typed-music-render" }
 typed-music-semantics = { path = "../typed-music-semantics" }
 typed-music-session = { path = "../typed-music-session" }

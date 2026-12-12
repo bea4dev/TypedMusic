@@ -114,6 +114,12 @@
         "command": "typedMusic.restartServer",
         "title": "Restart the Language Server",
         "category": "TypedMusic"
+      },
+      {
+        "command": "typedMusic.fetch",
+        "title": "Fetch the Packages",
+        "category": "TypedMusic",
+        "icon": "$(cloud-download)"
       }
     ],
     "menus": {
@@ -138,6 +144,10 @@
         },
         {
           "command": "typedMusic.play",
+          "when": "editorLangId == typedmusic"
+        },
+        {
+          "command": "typedMusic.fetch",
           "when": "editorLangId == typedmusic"
         }
       ]

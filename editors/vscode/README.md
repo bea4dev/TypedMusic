@@ -20,7 +20,12 @@ colour, and so do the chord symbols the accompaniment plays.
 | TypedMusic: Run | `Ctrl+F5` |
 | TypedMusic: Play a Constant… | `Alt+F5` |
 | TypedMusic: Stop | `Shift+F5` |
+| TypedMusic: Fetch the Packages | |
 | TypedMusic: Restart the Language Server | |
+
+A project with a `typed-music.toml` imports packages as `@name/module`. When they are
+not fetched yet, the import is marked and its quick fix (or `TypedMusic: Fetch the
+Packages`) runs `typed-music fetch`.
 
 ## The server
 

@@ -139,6 +139,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<Api> {
       await config.update('follow', follow, vscode.ConfigurationTarget.Global);
       vscode.window.setStatusBarMessage(`TypedMusic: following the playback ${follow ? 'on' : 'off'}`, 3000);
     }),
+    vscode.commands.registerCommand('typedMusic.fetch', async () => {
+      const document = editorDocument();
+      if (document) {
+        await server('typed-music.fetch', [document.uri.toString()]);
+      }
+    }),
     vscode.commands.registerCommand('typedMusic.restartServer', restart),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (SERVER_SETTINGS.some((section) => event.affectsConfiguration(section))) {

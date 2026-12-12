@@ -13,6 +13,7 @@ typed-music-diagnostics = { path = "../typed-music-diagnostics" }
 typed-music-eval = { path = "../typed-music-eval" }
 typed-music-format = { path = "../typed-music-format" }
 typed-music-lsp = { path = "../typed-music-lsp" }
+typed-music-package = { path = "../typed-music-package" }
 typed-music-render = { path = "../typed-music-render" }
 typed-music-session = { path = "../typed-music-session" }
 serde_json = "1"
