@@ -1,0 +1,268 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "TypedMusic",
+  "scopeName": "source.typedmusic",
+  "patterns": [
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#strings"
+    },
+    {
+      "include": "#declarations"
+    },
+    {
+      "include": "#keywords"
+    },
+    {
+      "include": "#music"
+    },
+    {
+      "include": "#numbers"
+    },
+    {
+      "include": "#names"
+    },
+    {
+      "include": "#operators"
+    }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.documentation.typedmusic",
+          "match": "///.*$"
+        },
+        {
+          "name": "comment.line.double-slash.typedmusic",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.typedmusic",
+          "begin": "/\\*",
+          "end": "\\*/"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.tagged.typedmusic",
+          "begin": "\\b(key|note|chord)(\")",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.type.string.typedmusic"
+            },
+            "2": {
+              "name": "punctuation.definition.string.begin.typedmusic"
+            }
+          },
+          "end": "\"",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.typedmusic"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#escapes"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.double.typedmusic",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "include": "#escapes"
+            }
+          ]
+        }
+      ]
+    },
+    "escapes": {
+      "name": "constant.character.escape.typedmusic",
+      "match": "\\\\(?:[nrt0\"\\\\]|u\\{[0-9A-Fa-f]+\\})"
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "match": "\\b(function)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.function.typedmusic"
+            },
+            "2": {
+              "name": "entity.name.function.typedmusic"
+            }
+          }
+        },
+        {
+          "match": "\\b(type|interface|enum)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.typedmusic"
+            },
+            "2": {
+              "name": "entity.name.type.typedmusic"
+            }
+          }
+        },
+        {
+          "match": "\\b(chords|phrase)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(?=[:=])",
+          "captures": {
+            "1": {
+              "name": "storage.type.music.typedmusic"
+            },
+            "2": {
+              "name": "variable.other.constant.typedmusic"
+            }
+          }
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.typedmusic",
+          "match": "\\b(if|else|for|while|match|return|break|continue)\\b"
+        },
+        {
+          "name": "keyword.control.import.typedmusic",
+          "match": "\\b(import|from|as)\\b"
+        },
+        {
+          "name": "storage.modifier.typedmusic",
+          "match": "\\b(const|static)\\b"
+        },
+        {
+          "name": "storage.type.typedmusic",
+          "match": "\\b(let|var|function|type|interface|enum|where)\\b"
+        },
+        {
+          "name": "keyword.other.new.typedmusic",
+          "match": "\\bnew\\b"
+        },
+        {
+          "name": "storage.type.music.typedmusic",
+          "match": "\\b(chords|phrase)\\b"
+        },
+        {
+          "name": "keyword.other.music.typedmusic",
+          "match": "\\b(in|over|octave)\\b"
+        },
+        {
+          "name": "constant.language.typedmusic",
+          "match": "\\b(true|false|none)\\b"
+        },
+        {
+          "name": "variable.language.this.typedmusic",
+          "match": "\\b(this|This)\\b"
+        }
+      ]
+    },
+    "music": {
+      "patterns": [
+        {
+          "name": "keyword.operator.logical.typedmusic",
+          "match": "\\|\\|"
+        },
+        {
+          "name": "punctuation.separator.bar.typedmusic",
+          "match": "\\|"
+        },
+        {
+          "comment": "a note with an optional length: C4, Bb3:8, F#5:4.",
+          "match": "\\b([A-G](?:#+|b+)?-?[0-9])(:[0-9]+\\.*)?(?![A-Za-z0-9_#])",
+          "captures": {
+            "1": {
+              "name": "constant.other.note.typedmusic"
+            },
+            "2": {
+              "name": "constant.numeric.length.typedmusic"
+            }
+          }
+        },
+        {
+          "comment": "a rest: r, r:4",
+          "match": "\\b(r)(:[0-9]+\\.*)?(?![A-Za-z0-9_])",
+          "captures": {
+            "1": {
+              "name": "constant.other.rest.typedmusic"
+            },
+            "2": {
+              "name": "constant.numeric.length.typedmusic"
+            }
+          }
+        },
+        {
+          "comment": "a chord symbol: C, Gm7, Bbmaj7, F#m7b5, G7/B",
+          "match": "\\b([A-G](?:#|b)?(?:maj|min|dim|aug|sus|add|m|M)?[0-9]*(?:(?:b|#|add|sus)[0-9]+)*(?:/[A-G](?:#|b)?)?)(:[0-9]+\\.*)?(?![A-Za-z0-9_#])",
+          "captures": {
+            "1": {
+              "name": "entity.name.tag.chord.typedmusic"
+            },
+            "2": {
+              "name": "constant.numeric.length.typedmusic"
+            }
+          }
+        },
+        {
+          "name": "keyword.other.dynamic.typedmusic",
+          "match": "@(?:ppp|pp|p|mp|mf|f|ff|fff|sfz|fp|[0-9]+)\\b"
+        },
+        {
+          "name": "constant.numeric.meter.typedmusic",
+          "match": "\\b[0-9]+/[0-9]+\\b"
+        },
+        {
+          "name": "storage.modifier.articulation.typedmusic",
+          "match": "\\^[A-Za-z_]+"
+        },
+        {
+          "name": "keyword.operator.tie.typedmusic",
+          "match": "~"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.typedmusic",
+          "match": "\\b[0-9][0-9_]*(?:\\.[0-9]+)?\\b"
+        }
+      ]
+    },
+    "names": {
+      "patterns": [
+        {
+          "name": "variable.other.constant.typedmusic",
+          "match": "\\b[A-Z][A-Z0-9_]+\\b"
+        },
+        {
+          "name": "entity.name.type.typedmusic",
+          "match": "\\b[A-Z][A-Za-z0-9_]*\\b"
+        },
+        {
+          "name": "entity.name.function.call.typedmusic",
+          "match": "\\b[a-z_][A-Za-z0-9_]*(?=\\s*\\()"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.arrow.typedmusic",
+          "match": "->|=>"
+        },
+        {
+          "name": "keyword.operator.typedmusic",
+          "match": "==|!=|<=|>=|&&|\\|\\||\\+=|-=|\\*=|/=|\\.\\.|[-+*/%<>=!~^?]"
+        }
+      ]
+    }
+  }
+}

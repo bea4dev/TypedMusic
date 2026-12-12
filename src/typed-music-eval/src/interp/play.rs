@@ -7,7 +7,7 @@ use typed_music_semantics::{FileId, Rational};
 
 use super::{Interp, R};
 use crate::error::EvalErrorKind;
-use crate::score::{InstrumentSpec, Performance, Score, ScoreTrack, SourceRef};
+use crate::score::{InstrumentSpec, Performance, Score, ScoreTrack, SourceKind, SourceRef};
 use crate::value::{Source, Value};
 
 impl<'a, 'ast> Interp<'a, 'ast> {
@@ -22,6 +22,7 @@ impl<'a, 'ast> Interp<'a, 'ast> {
             module: Arc::from(program.unit(source.file).module.as_str()),
             start: source.span.start,
             end: source.span.end,
+            kind: SourceKind::Note,
         };
 
         let mut tracks = Vec::new();

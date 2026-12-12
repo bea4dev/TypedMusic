@@ -6,7 +6,7 @@ use typed_music_semantics::{Rational, SymbolId};
 
 use super::{Interp, R};
 use crate::error::EvalErrorKind;
-use crate::score::{InstrumentSpec, Performance, Score, ScoreTrack, SourceRef};
+use crate::score::{InstrumentSpec, Performance, Score, ScoreTrack, SourceKind, SourceRef};
 use crate::value::{Source, Value};
 
 /// Block chords: an octave under middle C, softly.
@@ -27,6 +27,7 @@ impl<'a, 'ast> Interp<'a, 'ast> {
             module: Arc::from(program.unit(source.file).module.as_str()),
             start: source.span.start,
             end: source.span.end,
+            kind: SourceKind::Note,
         };
         let performance = Performance::default();
         let track = |name: String, volume: f64, phrase: &crate::music::PhraseValue| ScoreTrack {

@@ -11,6 +11,11 @@
 -- Formatting happens on save. Hover (K), go to definition, rename, code actions (the
 -- candidates for `?`), completion, inlay hints and semantic highlighting come from the
 -- usual LSP mappings.
+--
+-- While a song plays, the notes sounding light up, each track in its own colour
+-- (TypedMusicTrack1 to TypedMusicTrack4, then round again), and so do the chord
+-- symbols the accompaniment is playing (TypedMusicChord). Set these highlight groups
+-- to change the colours.
 
 vim.filetype.add { extension = { tm = 'typedmusic' } }
 
@@ -28,6 +33,192 @@ local function binary()
   return 'typed-music'
 end
 
+-- ---- playback highlighting ---------------------------------------------------------
+-- The server sends the whole timeline when a score starts (typedMusic/playbackStarted),
+-- its position a few times a second, and typedMusic/playbackStopped. Each written place
+-- is anchored with an extmark, so it follows edits; a timer lights up what sounds now.
+
+local playback = {
+  anchors = vim.api.nvim_create_namespace 'typed_music_playback_anchors',
+  lights = vim.api.nvim_create_namespace 'typed_music_playback',
+  started = nil,
+  -- span index -> { buf, id }
+  marks = {},
+  position = 0,
+  at = 0,
+  timer = nil,
+  shown = nil,
+}
+
+for name, colours in pairs {
+  TypedMusicTrack1 = { bg = '#5c4b12', bold = true },
+  TypedMusicTrack2 = { bg = '#0f4760', bold = true },
+  TypedMusicTrack3 = { bg = '#28552b', bold = true },
+  TypedMusicTrack4 = { bg = '#66223f', bold = true },
+  TypedMusicChord = { bg = '#4a2a66', bold = true, underline = true },
+} do
+  colours.default = true
+  vim.api.nvim_set_hl(0, name, colours)
+end
+
+local function now_ms()
+  return vim.uv.hrtime() / 1e6
+end
+
+local function loaded_buffer(uri)
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_loaded(buf) and vim.uri_from_bufnr(buf) == uri then
+      return buf
+    end
+  end
+end
+
+--- A byte column from an LSP (UTF-16) one.
+local function byte_column(buf, row, character)
+  local line = vim.api.nvim_buf_get_lines(buf, row, row + 1, false)[1] or ''
+  local ok, column = pcall(vim.str_byteindex, line, 'utf-16', character, false)
+  return ok and column or math.min(character, #line)
+end
+
+--- Anchors the spans of the timeline that are in `buf`.
+local function anchor(buf)
+  local started = playback.started
+  if not started then
+    return
+  end
+  local uri = vim.uri_from_bufnr(buf)
+  local lines = vim.api.nvim_buf_line_count(buf)
+  for index, span in ipairs(started.spans) do
+    if not playback.marks[index] and started.files[span.file + 1].uri == uri then
+      local range = span.range
+      if range['end'].line < lines then
+        local id = vim.api.nvim_buf_set_extmark(
+          buf,
+          playback.anchors,
+          range.start.line,
+          byte_column(buf, range.start.line, range.start.character),
+          {
+            end_row = range['end'].line,
+            end_col = byte_column(buf, range['end'].line, range['end'].character),
+            right_gravity = false,
+            end_right_gravity = true,
+            invalidate = true,
+          }
+        )
+        playback.marks[index] = { buf = buf, id = id }
+      end
+    end
+  end
+end
+
+local function clear()
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_valid(buf) then
+      vim.api.nvim_buf_clear_namespace(buf, playback.lights, 0, -1)
+    end
+  end
+end
+
+local function frame()
+  local started = playback.started
+  if not started then
+    return
+  end
+  local moved = math.max(0, (now_ms() - playback.at) / 1000)
+  local time = math.min(playback.position + math.min(moved, 0.5), started.duration)
+  local lit, keys = {}, {}
+  for _, event in ipairs(started.events) do
+    if event.start > time then
+      break
+    end
+    if time < event['end'] and playback.marks[event.span + 1] then
+      local kind = started.spans[event.span + 1].kind
+      local group = kind == 'chord' and 'TypedMusicChord' or ('TypedMusicTrack' .. (event.track % 4 + 1))
+      local key = event.span .. group
+      if not keys[key] then
+        keys[key] = true
+        table.insert(lit, { mark = playback.marks[event.span + 1], group = group, key = key })
+      end
+    end
+  end
+  local shown = {}
+  for _, light in ipairs(lit) do
+    table.insert(shown, light.key)
+  end
+  shown = table.concat(shown, ',')
+  if shown == playback.shown then
+    return
+  end
+  playback.shown = shown
+  clear()
+  for _, light in ipairs(lit) do
+    local buf = light.mark.buf
+    if vim.api.nvim_buf_is_valid(buf) then
+      local mark = vim.api.nvim_buf_get_extmark_by_id(buf, playback.anchors, light.mark.id, { details = true })
+      local details = mark[3]
+      if mark[1] and details and not details.invalid then
+        vim.api.nvim_buf_set_extmark(buf, playback.lights, mark[1], mark[2], {
+          end_row = details.end_row,
+          end_col = details.end_col,
+          hl_group = light.group,
+          priority = 200,
+        })
+      end
+    end
+  end
+end
+
+local function stop_highlighting()
+  if playback.timer then
+    playback.timer:stop()
+    playback.timer:close()
+    playback.timer = nil
+  end
+  playback.started = nil
+  playback.marks = {}
+  playback.shown = nil
+  clear()
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_valid(buf) then
+      vim.api.nvim_buf_clear_namespace(buf, playback.anchors, 0, -1)
+    end
+  end
+end
+
+local handlers = {
+  ['typedMusic/playbackStarted'] = function(_, started)
+    stop_highlighting()
+    playback.started = started
+    playback.position, playback.at = 0, now_ms()
+    for _, file in ipairs(started.files) do
+      local buf = loaded_buffer(file.uri)
+      if buf then
+        anchor(buf)
+      end
+    end
+    playback.timer = vim.uv.new_timer()
+    playback.timer:start(0, 33, vim.schedule_wrap(frame))
+  end,
+  ['typedMusic/playbackPosition'] = function(_, params)
+    if playback.started and playback.started.id == params.id then
+      playback.position, playback.at = params.seconds, now_ms()
+    end
+  end,
+  ['typedMusic/playbackStopped'] = function(_, params)
+    if playback.started and playback.started.id == params.id then
+      stop_highlighting()
+    end
+  end,
+}
+
+vim.api.nvim_create_autocmd('BufReadPost', {
+  group = vim.api.nvim_create_augroup('user-typed-music-playback', { clear = true }),
+  pattern = '*.tm',
+  callback = function(ev)
+    anchor(ev.buf)
+  end,
+})
+
 local capabilities = vim.lsp.protocol.make_client_capabilities()
 local ok, cmp = pcall(require, 'cmp_nvim_lsp')
 if ok then
@@ -42,10 +233,12 @@ vim.lsp.config('typed_music', {
     on_dir(vim.fs.dirname(vim.api.nvim_buf_get_name(bufnr)))
   end,
   capabilities = capabilities,
+  handlers = handlers,
   init_options = {
     language = 'ja',
     inlayHints = { types = true, chordDegrees = true },
     previewTempo = 120,
+    playbackEvents = true,
   },
 })
 vim.lsp.enable 'typed_music'
@@ -74,6 +267,7 @@ vim.api.nvim_create_user_command('TypedMusicPlay', function(opts)
 end, { nargs = '?', desc = 'Play a chords/phrase constant' })
 
 vim.api.nvim_create_user_command('TypedMusicStop', function()
+  stop_highlighting()
   exec('typed-music.stop', {})
 end, { desc = 'Stop playing' })
 

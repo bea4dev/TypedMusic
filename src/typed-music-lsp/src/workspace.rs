@@ -21,6 +21,8 @@ pub struct Document {
     pub text: String,
     pub index: LineIndex,
     pub path: PathBuf,
+    /// The client's version of the text.
+    pub version: i32,
 }
 
 impl Document {
@@ -29,6 +31,7 @@ impl Document {
             index: LineIndex::new(&text),
             text,
             path,
+            version: 0,
         }
     }
 

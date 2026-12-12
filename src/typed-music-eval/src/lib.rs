@@ -46,7 +46,7 @@ use typed_music_semantics::{Analysis, SymbolKind, SyntaxRef};
 
 pub use error::{EvalError, EvalErrorKind};
 pub use interp::{CancelToken, Host, Limits, RecordingHost};
-pub use score::{InstrumentSpec, Performance, Score, ScoreNote, ScoreTrack, SourceRef};
+pub use score::{InstrumentSpec, Performance, Score, ScoreNote, ScoreTrack, SourceKind, SourceRef};
 
 use crate::interp::{Flow, Interp};
 

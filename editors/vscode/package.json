@@ -1,0 +1,275 @@
+{
+  "name": "typed-music",
+  "displayName": "TypedMusic",
+  "description": "TypedMusic: checking, formatting and running, with the notes lit up as they sound",
+  "version": "0.1.0",
+  "publisher": "typed-music",
+  "private": true,
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Formatters"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "typedmusic",
+        "aliases": [
+          "TypedMusic",
+          "typed-music"
+        ],
+        "extensions": [
+          ".tm"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "typedmusic",
+        "scopeName": "source.typedmusic",
+        "path": "./syntaxes/typedmusic.tmLanguage.json"
+      }
+    ],
+    "configuration": {
+      "title": "TypedMusic",
+      "properties": {
+        "typedMusic.server.path": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "The `typed-music` binary. Empty: the debug build of the checkout this extension was built from, then its release build, then `typed-music` on `PATH`."
+        },
+        "typedMusic.language": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "en",
+            "ja"
+          ],
+          "default": "auto",
+          "markdownDescription": "The language of messages and hovers. `auto` follows VS Code's display language."
+        },
+        "typedMusic.inlayHints.types": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the inferred types of bindings."
+        },
+        "typedMusic.inlayHints.chordDegrees": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the roman numeral of each chord in its key."
+        },
+        "typedMusic.previewTempo": {
+          "type": "number",
+          "default": 120,
+          "minimum": 1,
+          "maximum": 1000,
+          "description": "The tempo a constant is previewed at (the ▶ Play lens)."
+        },
+        "typedMusic.playback.highlight": {
+          "type": "boolean",
+          "default": true,
+          "description": "Light up the notes and chords as they sound."
+        },
+        "typedMusic.playback.follow": {
+          "type": "boolean",
+          "default": false,
+          "description": "Scroll the editor to the first track's notes while playing, when they leave the screen."
+        },
+        "typedMusic.formatOnSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "Format TypedMusic files when saving (unless editor.formatOnSave already does)."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "typedMusic.run",
+        "title": "Run",
+        "category": "TypedMusic",
+        "icon": "$(play)"
+      },
+      {
+        "command": "typedMusic.play",
+        "title": "Play a Constant…",
+        "category": "TypedMusic",
+        "icon": "$(unmute)"
+      },
+      {
+        "command": "typedMusic.stop",
+        "title": "Stop",
+        "category": "TypedMusic",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "typedMusic.toggleFollow",
+        "title": "Toggle Following the Playback",
+        "category": "TypedMusic"
+      },
+      {
+        "command": "typedMusic.restartServer",
+        "title": "Restart the Language Server",
+        "category": "TypedMusic"
+      }
+    ],
+    "menus": {
+      "editor/title/run": [
+        {
+          "command": "typedMusic.run",
+          "when": "resourceLangId == typedmusic",
+          "group": "navigation@0"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "typedMusic.stop",
+          "when": "resourceLangId == typedmusic && typedMusic.playing",
+          "group": "navigation"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "typedMusic.run",
+          "when": "editorLangId == typedmusic"
+        },
+        {
+          "command": "typedMusic.play",
+          "when": "editorLangId == typedmusic"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "typedMusic.run",
+        "key": "ctrl+f5",
+        "mac": "cmd+f5",
+        "when": "editorLangId == typedmusic"
+      },
+      {
+        "command": "typedMusic.play",
+        "key": "alt+f5",
+        "when": "editorLangId == typedmusic"
+      },
+      {
+        "command": "typedMusic.stop",
+        "key": "shift+f5",
+        "when": "typedMusic.playing && !inDebugMode"
+      }
+    ],
+    "colors": [
+      {
+        "id": "typedMusic.playback.track1",
+        "description": "The background of a sounding note of the first track.",
+        "defaults": {
+          "dark": "#ffd16650",
+          "light": "#ffc10760",
+          "highContrast": "#ffd16680"
+        }
+      },
+      {
+        "id": "typedMusic.playback.track1Border",
+        "description": "The border of a sounding note of the first track.",
+        "defaults": {
+          "dark": "#ffd166",
+          "light": "#c79100",
+          "highContrast": "#ffd166"
+        }
+      },
+      {
+        "id": "typedMusic.playback.track2",
+        "description": "The background of a sounding note of the second track.",
+        "defaults": {
+          "dark": "#4fc3f750",
+          "light": "#03a9f440",
+          "highContrast": "#4fc3f780"
+        }
+      },
+      {
+        "id": "typedMusic.playback.track2Border",
+        "description": "The border of a sounding note of the second track.",
+        "defaults": {
+          "dark": "#4fc3f7",
+          "light": "#0277bd",
+          "highContrast": "#4fc3f7"
+        }
+      },
+      {
+        "id": "typedMusic.playback.track3",
+        "description": "The background of a sounding note of the third track.",
+        "defaults": {
+          "dark": "#81c78450",
+          "light": "#4caf5040",
+          "highContrast": "#81c78480"
+        }
+      },
+      {
+        "id": "typedMusic.playback.track3Border",
+        "description": "The border of a sounding note of the third track.",
+        "defaults": {
+          "dark": "#81c784",
+          "light": "#2e7d32",
+          "highContrast": "#81c784"
+        }
+      },
+      {
+        "id": "typedMusic.playback.track4",
+        "description": "The background of a sounding note of the fourth track (and every fourth after it).",
+        "defaults": {
+          "dark": "#f0629250",
+          "light": "#e91e6340",
+          "highContrast": "#f0629280"
+        }
+      },
+      {
+        "id": "typedMusic.playback.track4Border",
+        "description": "The border of a sounding note of the fourth track (and every fourth after it).",
+        "defaults": {
+          "dark": "#f06292",
+          "light": "#ad1457",
+          "highContrast": "#f06292"
+        }
+      },
+      {
+        "id": "typedMusic.playback.chord",
+        "description": "The background of the chord symbol sounding.",
+        "defaults": {
+          "dark": "#c792ea45",
+          "light": "#9c27b030",
+          "highContrast": "#c792ea80"
+        }
+      },
+      {
+        "id": "typedMusic.playback.chordBorder",
+        "description": "The border of the chord symbol sounding.",
+        "defaults": {
+          "dark": "#c792ea",
+          "light": "#7b1fa2",
+          "highContrast": "#c792ea"
+        }
+      }
+    ]
+  },
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "watch": "node esbuild.mjs --watch",
+    "check": "tsc --noEmit",
+    "test": "node esbuild.mjs --tests && node --test out/timeline.test.js",
+    "test:vscode": "node esbuild.mjs && node esbuild.mjs --tests && node test/integration/run.mjs",
+    "package": "npm run check && node esbuild.mjs --production && vsce package --no-dependencies --skip-license --allow-missing-repository -o typed-music.vsix",
+    "vscode:prepublish": "node esbuild.mjs --production"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/vscode": "~1.95.0",
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2"
+  }
+}

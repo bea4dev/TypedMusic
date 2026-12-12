@@ -177,3 +177,79 @@ fn a_score_serializes_for_tools() {
     assert_eq!(json["tracks"][0]["notes"][1]["key"], 64);
     assert_eq!(json["tracks"][0]["notes"][0]["sources"][0]["module"], "main");
 }
+
+/// The text every note of a track comes from, and of what kind.
+fn source_texts(source: &str, track: usize) -> Vec<(String, typed_music_eval::SourceKind)> {
+    let score = score(source);
+    let program = program(source);
+    let main = program.file_of("main").unwrap();
+    score.tracks[track]
+        .notes
+        .iter()
+        .flat_map(|note| &note.sources)
+        .map(|source| (program.text(main, &(source.start..source.end)).to_string(), source.kind))
+        .collect()
+}
+
+#[test]
+fn notes_rebuilt_in_code_keep_where_they_were_written() {
+    use typed_music_eval::SourceKind::Note;
+    let source = play(
+        r#"
+const phrase LINE = phrase { | C4:4 [E4 G4]:4 r:2 | }
+const function later(line: Phrase) -> Phrase {
+    let events = line.events().map(|event| new NoteEvent {
+        notes: event.notes.map(|note| note.transpose(M2)),
+        placeholder: false,
+        start: event.start + 1 / 8,
+        length: event.length,
+        measure: event.measure,
+        velocity: event.velocity,
+        articulations: [],
+        tied: false,
+        unchecked: false,
+    })
+    Phrase.from_events(events, line.meter(), line.key())
+}
+const phrase TUNE = later(LINE)
+"#,
+    );
+    assert_eq!(
+        source_texts(&source, 0),
+        [("C4:4".to_string(), Note), ("E4".to_string(), Note), ("G4".to_string(), Note)]
+    );
+}
+
+#[test]
+fn notes_made_from_chords_point_at_the_chord_symbols() {
+    use typed_music_eval::SourceKind::Chord;
+    let source = play(
+        r#"
+const chords CHANGES = chords in C major { | Dm7 | G7 | }
+const function roots(changes: Chords) -> Phrase {
+    var events: [NoteEvent] = []
+    for step in changes.events() {
+        let tones = step.chord.unwrap().tones()
+        events.push(new NoteEvent {
+            notes: [tones[0].at(3), tones[2].transpose(m2).at(4)],
+            placeholder: false,
+            start: step.start,
+            length: step.length,
+            measure: step.measure,
+            velocity: 80,
+            articulations: [],
+            tied: false,
+            unchecked: false,
+        })
+    }
+    Phrase.from_events(events, changes.meter(), changes.key())
+}
+const phrase TUNE = roots(CHANGES)
+"#,
+    );
+    let texts = source_texts(&source, 0);
+    assert_eq!(texts.len(), 4);
+    assert!(texts.iter().all(|(_, kind)| *kind == Chord), "{texts:?}");
+    let symbols: Vec<&str> = texts.iter().map(|(text, _)| text.as_str()).collect();
+    assert_eq!(symbols, ["Dm7", "Dm7", "G7", "G7"]);
+}

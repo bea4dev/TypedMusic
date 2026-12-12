@@ -21,9 +21,18 @@
 //! Initialization options (all optional):
 //!
 //! ```json
-//! { "language": "ja", "inlayHints": { "types": true, "chordDegrees": true }, "previewTempo": 120 }
+//! {
+//!   "language": "ja",
+//!   "inlayHints": { "types": true, "chordDegrees": true },
+//!   "previewTempo": 120,
+//!   "playbackEvents": true
+//! }
 //! ```
+//!
+//! With `playbackEvents`, the server tells the client what is sounding while it plays
+//! (see [`playback`]), so the editor can light up the notes and chords as they sound.
 
+pub mod playback;
 mod server;
 mod workspace;
 

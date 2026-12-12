@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use typed_music_parser::ast::{Letter, PitchClass as PitchSyntax};
-use typed_music_semantics::Rational;
+use typed_music_semantics::{FileId, Rational};
 
 use crate::value::{Source, Value};
 
@@ -16,20 +16,82 @@ use crate::value::{Source, Value};
 const LETTER_SEMITONES: [i64; 7] = [0, 2, 4, 5, 7, 9, 11];
 const LETTER_NAMES: [char; 7] = ['C', 'D', 'E', 'F', 'G', 'A', 'B'];
 
-/// A pitch class, as spelled: a letter (0 is C, 6 is B) and accidentals (sharps
-/// positive).
+/// What a pitch was written as: the music it comes from, so a player can show what is
+/// sounding. A pitch derived from another one (transposed, put in an octave, a tone of a
+/// chord) keeps the origin of the one it comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Origin {
+    pub file: FileId,
+    pub start: u32,
+    pub end: u32,
+    pub kind: OriginKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OriginKind {
+    /// A note of a phrase, or a note written in code.
+    Note,
+    /// A chord symbol: the tones of the chord come from it.
+    Chord,
+}
+
+impl Origin {
+    pub fn new(file: FileId, span: &std::ops::Range<usize>, kind: OriginKind) -> Origin {
+        Origin {
+            file,
+            start: span.start as u32,
+            end: span.end as u32,
+            kind,
+        }
+    }
+
+    pub fn source(self) -> Source {
+        Source {
+            file: self.file,
+            span: self.start as usize..self.end as usize,
+        }
+    }
+}
+
+/// A pitch class, as spelled: a letter (0 is C, 6 is B) and accidentals (sharps
+/// positive). Its origin is not part of what it is: `==` and hashing ignore it.
+#[derive(Debug, Clone, Copy)]
 pub struct Pitch {
     pub letter: u8,
     pub accidental: i8,
+    pub origin: Option<Origin>,
+}
+
+impl PartialEq for Pitch {
+    fn eq(&self, other: &Self) -> bool {
+        self.letter == other.letter && self.accidental == other.accidental
+    }
+}
+
+impl Eq for Pitch {}
+
+impl std::hash::Hash for Pitch {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.letter.hash(state);
+        self.accidental.hash(state);
+    }
 }
 
 impl Pitch {
-    pub fn from_syntax(pitch: &PitchSyntax) -> Pitch {
+    pub fn new(letter: u8, accidental: i8) -> Pitch {
         Pitch {
-            letter: letter_index(pitch.letter),
-            accidental: pitch.accidental,
+            letter,
+            accidental,
+            origin: None,
         }
+    }
+
+    pub fn from_syntax(pitch: &PitchSyntax) -> Pitch {
+        Pitch::new(letter_index(pitch.letter), pitch.accidental)
+    }
+
+    pub fn with_origin(self, origin: Option<Origin>) -> Pitch {
+        Pitch { origin, ..self }
     }
 
     /// 0 for C up to 11 for B.
@@ -77,7 +139,8 @@ pub fn letter_index(letter: Letter) -> u8 {
     }
 }
 
-/// A pitch in an octave. Scientific pitch notation: C4 is middle C, MIDI 60.
+/// A pitch in an octave. Scientific pitch notation: C4 is middle C, MIDI 60. Its origin
+/// is its pitch's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct NoteValue {
     pub pitch: Pitch,
@@ -94,6 +157,13 @@ impl NoteValue {
 
     pub fn name(self) -> String {
         format!("{}{}", self.pitch.name(), self.octave)
+    }
+
+    pub fn with_origin(self, origin: Option<Origin>) -> NoteValue {
+        NoteValue {
+            pitch: self.pitch.with_origin(origin),
+            ..self
+        }
     }
 
     /// Up (or down, for a negative `degree`) by an interval. `None` when the spelling
@@ -113,7 +183,11 @@ impl NoteValue {
         let target = self.midi() + semitones;
         let accidental = i8::try_from(target - natural).ok()?;
         Some(NoteValue {
-            pitch: Pitch { letter, accidental },
+            pitch: Pitch {
+                letter,
+                accidental,
+                origin: self.pitch.origin,
+            },
             octave: i32::try_from(octave).ok()?,
         })
     }
@@ -309,7 +383,7 @@ mod tests {
     use super::*;
 
     fn pitch(letter: u8, accidental: i8) -> Pitch {
-        Pitch { letter, accidental }
+        Pitch::new(letter, accidental)
     }
 
     #[test]

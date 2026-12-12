@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, select};
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, RequestId, Response};
@@ -29,6 +29,7 @@ use typed_music_render::{FileFonts, RenderOptions, Renderer};
 use typed_music_semantics::{FileId, analyze};
 use typed_music_session::{Command as WorkerCommand, DiagnosticReport, Event, Report, SeverityReport, Session, Worker};
 
+use crate::playback::{self, SourceText};
 use crate::workspace::{Built, Document, Workspace, path_to_uri, uri_to_path};
 
 pub const COMMAND_RUN: &str = "typed-music.run";
@@ -60,6 +61,12 @@ struct Server {
     player: Option<Player>,
     /// Scores waiting for the player, with the root their SoundFonts are found from.
     queue: VecDeque<(PathBuf, Score)>,
+    /// Whether the client wants the `typedMusic/playback*` notifications.
+    playback_events: bool,
+    /// The score playing, as the notifications name it, and when its position was last
+    /// sent.
+    playing: Option<(u64, Instant)>,
+    playbacks: u64,
     /// What the run in progress printed.
     printed: Vec<String>,
 }
@@ -96,6 +103,7 @@ pub fn serve(connection: Connection) -> Result<(), Error> {
         .and_then(Value::as_u64)
         .filter(|tempo| (1..=1000).contains(tempo))
         .unwrap_or(120) as u32;
+    let playback_events = options.get("playbackEvents").and_then(Value::as_bool).unwrap_or(false);
 
     let result = InitializeResult {
         capabilities: capabilities(),
@@ -118,6 +126,9 @@ pub fn serve(connection: Connection) -> Result<(), Error> {
         published: HashMap::new(),
         player: None,
         queue: VecDeque::new(),
+        playback_events,
+        playing: None,
+        playbacks: 0,
         printed: Vec::new(),
     };
     server.run()
@@ -212,9 +223,10 @@ impl Server {
                 recv(events) -> event => if let Ok((root, event)) = event {
                     self.event(root, event);
                 },
-                default(Duration::from_millis(200)) => {}
+                default(Duration::from_millis(if self.player.is_some() { 100 } else { 200 })) => {}
             }
             self.advance_player();
+            self.report_position();
         }
     }
 
@@ -279,7 +291,8 @@ impl Server {
         match notification.method.as_str() {
             DidOpenTextDocument::METHOD => {
                 if let Ok(params) = serde_json::from_value::<DidOpenTextDocumentParams>(notification.params) {
-                    self.open(params.text_document.uri, params.text_document.text);
+                    let document = params.text_document;
+                    self.open(document.uri, document.text, document.version);
                 }
             }
             DidChangeTextDocument::METHOD => {
@@ -305,9 +318,11 @@ impl Server {
 
     // ---- documents and checking --------------------------------------------------
 
-    fn open(&mut self, uri: Uri, text: String) {
+    fn open(&mut self, uri: Uri, text: String, version: i32) {
         let Some(path) = uri_to_path(&uri) else { return };
-        self.workspace.documents.insert(uri.as_str().to_string(), Document::new(text, path.clone()));
+        let mut document = Document::new(text, path.clone());
+        document.version = version;
+        self.workspace.documents.insert(uri.as_str().to_string(), document);
         if self.workspace.is_std_file(&path) {
             return;
         }
@@ -319,6 +334,7 @@ impl Server {
     fn change(&mut self, params: DidChangeTextDocumentParams) {
         let key = params.text_document.uri.as_str().to_string();
         let Some(document) = self.workspace.documents.get_mut(&key) else { return };
+        document.version = params.text_document.version;
         for change in params.content_changes {
             match change.range {
                 None => document.set_text(change.text),
@@ -539,6 +555,7 @@ impl Server {
             return;
         }
         self.player = None;
+        self.end_playback();
         let Some((root, score)) = self.queue.pop_front() else { return };
         let renderer = Renderer::new(&score, RenderOptions::default(), &mut FileFonts::new(&root));
         match renderer {
@@ -547,6 +564,7 @@ impl Server {
                     let seconds = format!("{:.1}", player.duration_seconds());
                     self.show(MessageType::INFO, self.say(Text::key("cli.playing").arg("seconds", seconds)));
                     self.player = Some(player);
+                    self.begin_playback(&root, &score);
                 }
                 Err(error) => {
                     self.queue.clear();
@@ -564,6 +582,55 @@ impl Server {
         self.queue.clear();
         if let Some(player) = self.player.take() {
             player.stop();
+        }
+        self.end_playback();
+    }
+
+    /// Tells the client what the score that just started plays, and where it was written.
+    fn begin_playback(&mut self, root: &Path, score: &Score) {
+        if !self.playback_events {
+            return;
+        }
+        self.playbacks += 1;
+        let id = self.playbacks;
+        let started = playback::timeline(id, score, |module| {
+            let path = if module.starts_with("std/") {
+                self.workspace.std_dir.as_ref()?.join(format!("{module}.{}", typed_music_semantics::program::EXTENSION))
+            } else {
+                root.join(format!("{module}.{}", typed_music_semantics::program::EXTENSION))
+            };
+            let uri = path_to_uri(&path)?;
+            let version = self.workspace.documents.get(uri.as_str()).map(|document| document.version);
+            Some(SourceText {
+                uri: uri.as_str().to_string(),
+                version,
+                text: self.workspace.text_of(&path)?,
+            })
+        });
+        self.send(Message::Notification(Notification::new(playback::STARTED.to_string(), started)));
+        self.playing = Some((id, Instant::now()));
+    }
+
+    /// Where the score playing is, every tenth of a second.
+    fn report_position(&mut self) {
+        let (Some((id, sent)), Some(player)) = (self.playing, &self.player) else { return };
+        if sent.elapsed() < Duration::from_millis(90) {
+            return;
+        }
+        let seconds = player.position_seconds();
+        self.send(Message::Notification(Notification::new(
+            playback::POSITION.to_string(),
+            playback::PositionParams { id, seconds },
+        )));
+        self.playing = Some((id, Instant::now()));
+    }
+
+    fn end_playback(&mut self) {
+        if let Some((id, _)) = self.playing.take() {
+            self.send(Message::Notification(Notification::new(
+                playback::STOPPED.to_string(),
+                playback::StoppedParams { id },
+            )));
         }
     }
 

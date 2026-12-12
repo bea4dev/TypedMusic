@@ -16,7 +16,7 @@ use typed_music_semantics::{FileId, Rational, SymbolId, SymbolKind, closest_name
 use super::{Frame, Interp, R};
 use crate::error::EvalErrorKind;
 use crate::music::{
-    ChordEventData, ChordsValue, DEFAULT_VELOCITY, KeyValue, NoteEventData, NoteValue, Pitch,
+    ChordEventData, ChordsValue, DEFAULT_VELOCITY, KeyValue, NoteEventData, NoteValue, Origin, OriginKind, Pitch,
     PhraseValue, default_tuplet_space, dynamic_velocity, major_degree_semitones,
 };
 use crate::value::{Source, Value};
@@ -303,10 +303,7 @@ impl<'a, 'ast> Interp<'a, 'ast> {
         let degree_pitch = |degree: &typed_music_parser::ast::RomanDegree| {
             key.map(|key| {
                 let pitch = key.degree(degree.degree as i64);
-                Pitch {
-                    letter: pitch.letter,
-                    accidental: pitch.accidental.saturating_add(degree.accidental),
-                }
+                Pitch::new(pitch.letter, pitch.accidental.saturating_add(degree.accidental))
             })
         };
 
@@ -325,10 +322,7 @@ impl<'a, 'ast> Interp<'a, 'ast> {
                 };
                 let step = degree.degree as i64;
                 let root = base.transpose(step, major_degree_semitones(step));
-                let root = Pitch {
-                    letter: root.letter,
-                    accidental: root.accidental.saturating_add(degree.accidental),
-                };
+                let root = Pitch::new(root.letter, root.accidental.saturating_add(degree.accidental));
                 (root, None)
             }
             (ChordRoot::Degree(degree), slash) => {
@@ -388,6 +382,10 @@ impl<'a, 'ast> Interp<'a, 'ast> {
             }
         }
 
+        // the chord's tones are derived from its root (and bass): they come from the symbol
+        let origin = Some(Origin::new(file, span, OriginKind::Chord));
+        let root = root.with_origin(origin);
+        let bass = bass.map(|bass| bass.with_origin(origin));
         self.make_struct(
             self.std.chord,
             vec![
@@ -541,11 +539,12 @@ impl<'a, 'ast> Interp<'a, 'ast> {
                     }
                     let length = state.last_length * scale;
                     let (notes, placeholder) = match &note.atom {
-                        Ok(PhraseAtom::Tone(tone)) => (vec![self.tone(frame, tone, state)?], None),
+                        // a lone tone comes from the whole item, a chord's from each tone
+                        Ok(PhraseAtom::Tone(tone)) => (vec![self.tone(frame, tone, &note.span, state)?], None),
                         Ok(PhraseAtom::Chord { tones, .. }) => {
                             let mut notes = Vec::with_capacity(tones.len());
                             for tone in tones.iter() {
-                                notes.push(self.tone(frame, tone, state)?);
+                                notes.push(self.tone(frame, tone, &tone.span(), state)?);
                             }
                             (notes, None)
                         }
@@ -633,7 +632,13 @@ impl<'a, 'ast> Interp<'a, 'ast> {
         Ok(offset)
     }
 
-    fn tone(&mut self, frame: &Frame<'ast>, tone: &Tone, state: &PhraseState) -> R<'ast, NoteValue> {
+    /// A tone of a phrase, as a note that comes from where it is written.
+    fn tone(&mut self, frame: &Frame<'ast>, tone: &Tone, written: &Range<usize>, state: &PhraseState) -> R<'ast, NoteValue> {
+        let origin = Some(Origin::new(frame.file, written, OriginKind::Note));
+        self.tone_value(frame, tone, state).map(|note| note.with_origin(origin))
+    }
+
+    fn tone_value(&mut self, frame: &Frame<'ast>, tone: &Tone, state: &PhraseState) -> R<'ast, NoteValue> {
         match tone {
             Tone::Note(note) => Ok(NoteValue {
                 pitch: Pitch::from_syntax(&note.pitch),

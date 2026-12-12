@@ -13,7 +13,7 @@ use std::sync::Arc;
 use serde::{Serialize, Serializer};
 use typed_music_semantics::Rational;
 
-use crate::music::{NoteEventData, PhraseValue};
+use crate::music::{NoteEventData, OriginKind, PhraseValue};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -31,6 +31,26 @@ pub struct SourceRef {
     pub module: Arc<str>,
     pub start: usize,
     pub end: usize,
+    pub kind: SourceKind,
+}
+
+/// What a note was written as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceKind {
+    /// A note: of a phrase, or written in code.
+    Note,
+    /// A chord symbol the note is a tone of.
+    Chord,
+}
+
+impl From<OriginKind> for SourceKind {
+    fn from(kind: OriginKind) -> Self {
+        match kind {
+            OriginKind::Note => SourceKind::Note,
+            OriginKind::Chord => SourceKind::Chord,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -48,7 +68,9 @@ pub struct ScoreNote {
     pub key: u8,
     /// 1 to 127.
     pub velocity: u8,
-    /// The note items it comes from: more than one when notes are tied.
+    /// What it was written as: the note items (more than one when notes are tied), or
+    /// the chord symbol it is a tone of. Empty for a note made in code from nothing
+    /// written.
     pub sources: Vec<SourceRef>,
 }
 
@@ -148,12 +170,20 @@ impl Performance {
             let source = event.source.as_ref().map(module_of);
             for note in &event.notes {
                 let key = note.midi().clamp(0, 127) as u8;
+                // where the note itself comes from, else the event's note item
+                let source = match note.pitch.origin {
+                    Some(origin) => Some(SourceRef {
+                        kind: origin.kind.into(),
+                        ..module_of(&origin.source())
+                    }),
+                    None => source.clone(),
+                };
                 let continued = held.iter().position(|held| held.key == key);
                 let mut current = match continued {
                     Some(index) => {
                         let mut previous = held.remove(index);
                         previous.written = previous.written + event.length;
-                        previous.sources.extend(source.clone());
+                        previous.sources.extend(source.filter(|source| !previous.sources.contains(source)));
                         previous.last = event_articulations(event);
                         previous
                     }
@@ -162,7 +192,7 @@ impl Performance {
                         start: offset + event.start,
                         written: event.length,
                         velocity: event.velocity,
-                        sources: source.iter().cloned().collect(),
+                        sources: source.into_iter().collect(),
                         last: event_articulations(event),
                     },
                 };
