@@ -3,4 +3,4 @@
 # `std-v<version>` tags; `std/core` is not part of it (it comes with the toolchain).
 [package]
 name = "std"
-typed-music = "0.1"
+typed-music = "0.2"

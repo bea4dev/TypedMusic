@@ -472,6 +472,14 @@ impl<'a> Walker<'_, 'a> {
                     self.expression(element);
                 }
             }
+            Expression::Map(map) => {
+                for entry in map.entries.iter() {
+                    self.expression(&entry.key);
+                    if let Ok(value) = &entry.value {
+                        self.expression(value);
+                    }
+                }
+            }
             Expression::New(new) => self.new_expression(new),
             Expression::Block(block) => self.block(block),
             Expression::If(expression) => self.if_expression(expression),

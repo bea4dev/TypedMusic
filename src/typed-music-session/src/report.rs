@@ -38,10 +38,26 @@ pub struct EditReport {
     pub text: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FixReport {
     pub message: String,
     pub edits: Vec<EditReport>,
+    /// For a candidate the theories ranked: its points in all.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub score: Option<f64>,
+    /// Why it has them, biggest first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub reasons: Vec<ReasonReport>,
+}
+
+/// Points a theory gave a candidate, and why, in the report's language.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ReasonReport {
+    pub points: f64,
+    /// As written: `+3`, `-0.5`.
+    pub points_text: String,
+    pub theory: String,
+    pub message: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -59,7 +75,7 @@ pub enum PhaseReport {
     Evaluation,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DiagnosticReport {
     pub severity: SeverityReport,
     pub phase: PhaseReport,
@@ -189,6 +205,17 @@ fn diagnostic_report(program: &Program, catalog: &Catalog, diagnostic: &Diagnost
                     .map(|edit| EditReport {
                         location: location(program, edit.file, &edit.span),
                         text: edit.text.clone(),
+                    })
+                    .collect(),
+                score: fix.score.map(|points| points.to_f64()),
+                reasons: fix
+                    .reasons
+                    .iter()
+                    .map(|reason| ReasonReport {
+                        points: reason.points.to_f64(),
+                        points_text: reason.points.to_string(),
+                        theory: reason.theory.clone(),
+                        message: catalog.render(&reason.message),
                     })
                     .collect(),
             })

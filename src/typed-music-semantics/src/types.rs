@@ -355,7 +355,10 @@ pub struct LangItems {
     pub rational: SymbolId,
     pub real: SymbolId,
     pub string: SymbolId,
+    /// `Text`: words in several languages; a string literal converts to it.
+    pub text: SymbolId,
     pub array: SymbolId,
+    pub map: SymbolId,
     pub optional: SymbolId,
     pub range: SymbolId,
     pub pitch_class: SymbolId,
@@ -381,6 +384,7 @@ impl LangItems {
             self.real,
             self.string,
             self.array,
+            self.map,
             self.optional,
             self.range,
             self.pitch_class,
@@ -415,6 +419,9 @@ impl LangItems {
     pub fn array(&self, element: Type) -> Type {
         Type::named_with(self.array, vec![GenericValue::Type(element)])
     }
+    pub fn map(&self, key: Type, value: Type) -> Type {
+        Type::named_with(self.map, vec![GenericValue::Type(key), GenericValue::Type(value)])
+    }
     pub fn optional(&self, inner: Type) -> Type {
         Type::named_with(self.optional, vec![GenericValue::Type(inner)])
     }
@@ -423,6 +430,14 @@ impl LangItems {
     pub fn array_element<'t>(&self, ty: &'t Type) -> Option<&'t Type> {
         match ty {
             Type::Named { symbol, .. } if *symbol == self.array => ty.type_arg(0),
+            _ => None,
+        }
+    }
+
+    /// The key and value types of `Map<K, V>`.
+    pub fn map_types<'t>(&self, ty: &'t Type) -> Option<(&'t Type, &'t Type)> {
+        match ty {
+            Type::Named { symbol, .. } if *symbol == self.map => Some((ty.type_arg(0)?, ty.type_arg(1)?)),
             _ => None,
         }
     }

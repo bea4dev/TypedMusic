@@ -16,19 +16,21 @@
 
 use std::ops::Range;
 
-use typed_music_parser::ast::Expression;
+use typed_music_parser::ast::{ChordAtom, ChordMeasure, ChordRoot, ChordsLiteral, Expression};
 use typed_music_parser::walk::{Node, walk};
 use typed_music_semantics::program::STD_MODULES;
 use typed_music_semantics::{FileId, Member, SymbolId, SymbolKind};
 
 use crate::Ide;
+use crate::music::{chord_root, literal_key};
+use crate::patterns::{Written, written};
 use crate::index::Target;
 
 /// The name [`completion_source`] puts after a bare `.`.
 pub const DUMMY: &str = "__typed_music_completion";
 
 const KEYWORDS: &[&str] = &[
-    "function", "type", "interface", "enum", "const", "let", "var", "static", "import", "from", "as", "if",
+    "function", "type", "interface", "enum", "const", "let", "var", "static", "import", "export", "from", "as", "if",
     "else", "match", "for", "in", "while", "return", "break", "continue", "new", "this", "This", "true",
     "false", "none", "chords", "phrase", "over", "octave", "where",
 ];
@@ -49,6 +51,8 @@ pub enum CompletionKind {
     Module,
     /// A chord symbol, a dynamic, an articulation.
     Music,
+    /// The rest of a well-known progression.
+    Progression,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,6 +63,8 @@ pub struct Completion {
     /// What to insert in place of `replace`.
     pub insert: String,
     pub replace: Range<usize>,
+    /// More about it, as markdown; may be empty.
+    pub documentation: String,
 }
 
 /// The source to analyse for completion at `offset`: with a dummy member name after a
@@ -114,6 +120,7 @@ impl<'a, 'ast> Ide<'a, 'ast> {
             kind,
             detail,
             replace: replace.clone(),
+            documentation: String::new(),
         }
     }
 
@@ -286,7 +293,7 @@ impl<'a, 'ast> Ide<'a, 'ast> {
             let module = self.analysis.program.resolve(file, module);
             let target = self.analysis.program.file_of(&module)?;
             let scope = self.analysis.scopes.module(target);
-            let mut names: Vec<(&str, SymbolId)> = scope.own.iter().map(|(name, id)| (*name, *id)).collect();
+            let mut names: Vec<(&str, SymbolId)> = scope.exported.iter().map(|(name, id)| (*name, *id)).collect();
             names.sort_unstable();
             return Some(
                 names
@@ -303,12 +310,14 @@ impl<'a, 'ast> Ide<'a, 'ast> {
         let source = self.text(file);
         let ast = self.analysis.program.unit(file).ast.ast();
         let mut body: Option<(bool, Range<usize>)> = None;
+        let mut chords_literal: Option<&ChordsLiteral> = None;
         let mut in_embed = false;
         walk(ast, &mut |node| match node {
             Node::Expression(Expression::Chords(literal)) => {
                 let start = literal.context.as_ref().map(|context| context.span.end).unwrap_or(literal.chords_keyword.end);
                 if start < offset && offset < literal.span.end {
                     body = Some((true, start..literal.span.end));
+                    chords_literal = Some(literal);
                 }
             }
             Node::Expression(Expression::Phrase(literal)) => {
@@ -337,6 +346,7 @@ impl<'a, 'ast> Ide<'a, 'ast> {
             kind: CompletionKind::Music,
             detail,
             replace: replace.clone(),
+            documentation: String::new(),
         };
 
         if word.starts_with('@') {
@@ -367,9 +377,15 @@ impl<'a, 'ast> Ide<'a, 'ast> {
             );
         }
         if is_chords {
+            let progressions = match chords_literal {
+                Some(literal) => self.progression_completions(file, literal, word_start, offset),
+                None => Vec::new(),
+            };
             // the root being typed: a letter and its accidentals, or a roman numeral
             let word = word.trim_start_matches('!');
-            let root_length = chord_root_length(word)?;
+            let Some(root_length) = chord_root_length(word) else {
+                return Some(progressions);
+            };
             let root = &word[..root_length];
             let typed = &word[root_length..];
             let start = offset - word.len();
@@ -384,9 +400,92 @@ impl<'a, 'ast> Ide<'a, 'ast> {
                     }
                 }
             }
+            found.extend(progressions);
             return Some(found);
         }
         Some(Vec::new())
+    }
+
+    /// The well-known progressions that go on from the chords written before the cursor
+    /// (and lead into those after it), spelled in the progression's key.
+    fn progression_completions(
+        &self,
+        file: FileId,
+        literal: &ChordsLiteral,
+        word_start: usize,
+        offset: usize,
+    ) -> Vec<Completion> {
+        let Some(library) = self.patterns else { return Vec::new() };
+        let Some(key) = literal_key(self.analysis, &self.resolver, file, literal.context.as_ref().ok()) else {
+            return Vec::new();
+        };
+        let source = self.text(file);
+        let mut before: Vec<Written> = Vec::new();
+        let mut after: Vec<Written> = Vec::new();
+        let mut degrees = false;
+        let mut previous_bar: Vec<Written> = Vec::new();
+        for row in literal.rows.iter().flat_map(|rows| rows.iter()) {
+            for measure in row.measures.iter() {
+                let (bar, span): (Vec<(Written, Range<usize>)>, Range<usize>) = match measure {
+                    ChordMeasure::Chords { items, span } => (
+                        items
+                            .iter()
+                            .filter_map(|item| {
+                                let Ok(ChordAtom::Symbol(symbol)) = &item.chord else { return None };
+                                degrees |= matches!(symbol.root, ChordRoot::Degree(_));
+                                let root = chord_root(&symbol.root, Some(&key))?;
+                                Some((written(&key, root, self.theory.quality(symbol.body.value)), item.span.clone()))
+                            })
+                            .collect(),
+                        span.clone(),
+                    ),
+                    ChordMeasure::Repeat(span) => (
+                        previous_bar.iter().map(|chord| (*chord, span.clone())).collect(),
+                        span.clone(),
+                    ),
+                };
+                let _ = span;
+                previous_bar = bar.iter().map(|(chord, _)| *chord).collect();
+                for (chord, span) in bar {
+                    if span.end <= word_start {
+                        before.push(chord);
+                    } else if span.start >= offset {
+                        after.push(chord);
+                    }
+                }
+            }
+        }
+        // a bar to open before the first chord, a bar to close after the last
+        let opens = !matches!(source[..word_start].trim_end().chars().last(), Some('|'));
+        let closes = !source[offset..].trim_start().starts_with('|');
+        let language = self.catalog.language();
+        library
+            .offers(&before, &after, key.is_major)
+            .into_iter()
+            .take(12)
+            .map(|offer| {
+                let pattern = offer.pattern;
+                let insert = pattern.text(offer.range.clone(), &key, degrees, opens, closes);
+                let doc = typed_music_semantics::docs::localize(&pattern.doc, language);
+                let summary = typed_music_semantics::docs::summary(&doc);
+                let name = if summary.is_empty() { pattern.name.as_str() } else { summary };
+                let whole = pattern.text(0..pattern.chords.len(), &key, degrees, false, true);
+                let mut documentation = format!("**{name}** · `{}` · `{}`\n\n`{whole}`", pattern.name, pattern.module);
+                let details = typed_music_semantics::docs::details(&doc);
+                if !details.is_empty() {
+                    documentation.push_str("\n\n");
+                    documentation.push_str(details);
+                }
+                Completion {
+                    label: insert.trim_start_matches("| ").to_string(),
+                    kind: CompletionKind::Progression,
+                    detail: name.to_string(),
+                    insert,
+                    replace: word_start..offset,
+                    documentation,
+                }
+            })
+            .collect()
     }
 
     fn scope_completions(&self, file: FileId, offset: usize, replace: Range<usize>) -> Vec<Completion> {

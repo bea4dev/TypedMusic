@@ -37,6 +37,9 @@ pub enum Value<'ast> {
     /// `none`
     None,
     Array(Arc<Vec<Value<'ast>>>),
+    /// `[k: v]`: the entries in the order their keys were first added. Looked up by
+    /// `==`, so any value can be a key; the maps a program writes are small.
+    Map(Arc<Vec<(Value<'ast>, Value<'ast>)>>),
     /// `start..end`
     Range(i64, i64),
     Struct(Arc<StructValue<'ast>>),
@@ -103,6 +106,25 @@ impl<'ast> Value<'ast> {
 
     pub fn array(values: Vec<Value<'ast>>) -> Self {
         Value::Array(Arc::new(values))
+    }
+
+    /// A map from entries; a key given twice keeps the later value, at the first place.
+    pub fn map(entries: impl IntoIterator<Item = (Value<'ast>, Value<'ast>)>) -> Self {
+        let mut map: Vec<(Value<'ast>, Value<'ast>)> = Vec::new();
+        for (key, value) in entries {
+            match map.iter_mut().find(|(existing, _)| *existing == key) {
+                Some(entry) => entry.1 = value,
+                None => map.push((key, value)),
+            }
+        }
+        Value::Map(Arc::new(map))
+    }
+
+    pub fn as_map(&self) -> Option<&[(Value<'ast>, Value<'ast>)]> {
+        match self {
+            Value::Map(entries) => Some(entries),
+            _ => None,
+        }
     }
 
     pub fn optional(value: Option<Value<'ast>>) -> Self {
@@ -187,6 +209,11 @@ impl PartialEq for Value<'_> {
             (Real(a), Real(b)) => a == b,
             (String(a), String(b)) => a == b,
             (Array(a), Array(b)) => a == b,
+            // order does not matter
+            (Map(a), Map(b)) => {
+                a.len() == b.len()
+                    && a.iter().all(|(key, value)| b.iter().any(|(k, v)| k == key && v == value))
+            }
             (Range(a, b), Range(c, d)) => a == c && b == d,
             (Struct(a), Struct(b)) => a.ty.symbol() == b.ty.symbol() && a.fields == b.fields,
             (Enum(a), Enum(b)) => a.variant == b.variant && a.payload == b.payload,
@@ -224,6 +251,22 @@ pub fn describe(value: &Value, out: &mut String) {
                 if index > 0 {
                     out.push_str(", ");
                 }
+                describe(value, out);
+            }
+            out.push(']');
+        }
+        Value::Map(entries) => {
+            if entries.is_empty() {
+                out.push_str("[:]");
+                return;
+            }
+            out.push('[');
+            for (index, (key, value)) in entries.iter().enumerate() {
+                if index > 0 {
+                    out.push_str(", ");
+                }
+                describe(key, out);
+                out.push_str(": ");
                 describe(value, out);
             }
             out.push(']');

@@ -29,7 +29,14 @@ impl<'a, 'ast> Interp<'a, 'ast> {
                 Ok(value) => Ok(Value::Real(value)),
                 Err(_) => self.fail(EvalErrorKind::NotEvaluable, frame.file, &span),
             },
-            Literal::String(text) => Ok(Value::string(unescape(text.value))),
+            Literal::String(text) => {
+                let string = Value::string(unescape(text.value));
+                // a literal where a `Text` is wanted is one, in English only
+                if self.type_at(frame, &span).as_ref().and_then(Type::symbol) == Some(self.a.lang.text) {
+                    return self.make_struct(self.a.lang.text, vec![("en", string)], None);
+                }
+                Ok(string)
+            }
             Literal::Bool(value) => Ok(Value::Bool(value.value)),
             Literal::None(_) => Ok(Value::None),
             Literal::Tagged { tag, content, .. } => {

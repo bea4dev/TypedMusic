@@ -423,7 +423,8 @@ mod tests {
     fn std_can_be_pinned_to_another_version() {
         let mut remote = MemoryRemote::default();
         let git = Source::std(None).git;
-        remote.publish(&git, "0.0.9", &[("typed-music.toml", "[package]\nname = \"std\"\ntyped-music = \"0.1\""), ("chord.tm", "")]);
+        let manifest_text = format!("[package]\nname = \"std\"\ntyped-music = \"{LANGUAGE_VERSION}\"");
+        remote.publish(&git, "0.0.9", &[("typed-music.toml", manifest_text.as_str()), ("chord.tm", "")]);
         let resolution = resolve(&manifest("[dependencies]\nstd = \"=0.0.9\""), &mut remote).unwrap();
         let std = resolution.lock.package("std").unwrap();
         assert_eq!((std.version.as_str(), std.tag.as_str()), ("0.0.9", "std-v0.0.9"));

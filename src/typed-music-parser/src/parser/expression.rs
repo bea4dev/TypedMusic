@@ -21,11 +21,12 @@ use crate::{
     ast::{
         Argument, ArrayExpression, BinaryExpression, BinaryOperator, CallExpression, ElseBranch,
         Expression, FieldInit, GenericArgumentsExpression, IfExpression, IndexExpression,
-        LambdaExpression, Literal, LiteralText, MatchArm, MatchExpression, MemberExpression,
+        LambdaExpression, Literal, LiteralText, MapEntry, MapExpression, MatchArm,
+        MatchExpression, MemberExpression,
         NewExpression, ParenthesizedExpression, Pattern, RangeExpression, Spanned, UnaryExpression,
         UnaryOperator,
     },
-    error::{ParseErrorKind, error_here},
+    error::{ParseError, ParseErrorKind, error_here},
     lexer::{Lexer, TokenKind},
     parser::{
         Errors, ListShape, ParserLexer, Separator, alloc_slice,
@@ -643,7 +644,8 @@ pub(crate) fn parse_parenthesized<'input, 'allocator>(
     }))
 }
 
-/// `[a, b, c]`, with the cursor at `[`.
+/// `[a, b, c]`, or the map `[k: v, ...]` / `[:]`, with the cursor at `[`. The first
+/// element decides which one it is.
 fn parse_array<'input, 'allocator>(
     lexer: &mut Lexer<'input>,
     errors: &mut Errors,
@@ -651,6 +653,31 @@ fn parse_array<'input, 'allocator>(
 ) -> Expression<'input, 'allocator> {
     let anchor = lexer.cast_anchor();
     lexer.next();
+
+    // `[:]`
+    let empty_map = {
+        let colon_anchor = lexer.cast_anchor();
+        lexer.skip_line_feed();
+        if lexer.kind() == TokenKind::Colon && lexer.lookahead(1) == TokenKind::BracketRight {
+            lexer.next();
+            lexer.next();
+            true
+        } else {
+            lexer.back_to_anchor(colon_anchor);
+            false
+        }
+    };
+    if empty_map {
+        return Expression::Map(allocator.alloc(MapExpression {
+            entries: &[],
+            span: anchor.elapsed(lexer),
+        }));
+    }
+
+    enum Element<'input, 'allocator> {
+        Value(Expression<'input, 'allocator>),
+        Entry(MapEntry<'input, 'allocator>),
+    }
 
     let elements = parse_list(
         lexer,
@@ -661,7 +688,24 @@ fn parse_array<'input, 'allocator>(
             invalid: ParseErrorKind::MissingExpression,
             missing_separator: ParseErrorKind::UnclosedArray,
         },
-        |lexer, errors| parse_expression(lexer, errors, allocator),
+        |lexer, errors| {
+            let element_anchor = lexer.cast_anchor();
+            let key = parse_expression(lexer, errors, allocator)?;
+            if lexer.eat(TokenKind::Colon).is_none() {
+                return Some(Element::Value(key));
+            }
+            let value = expect_expression_after_line_feeds(
+                lexer,
+                errors,
+                allocator,
+                ParseErrorKind::MissingMapValue,
+            );
+            Some(Element::Entry(MapEntry {
+                key,
+                value,
+                span: element_anchor.elapsed(lexer),
+            }))
+        },
     );
     expect_close(
         lexer,
@@ -669,11 +713,37 @@ fn parse_array<'input, 'allocator>(
         TokenKind::BracketRight,
         ParseErrorKind::UnclosedArray,
     );
+    let span = anchor.elapsed(lexer);
 
-    Expression::Array(allocator.alloc(ArrayExpression {
-        elements: into_slice(allocator, elements),
-        span: anchor.elapsed(lexer),
-    }))
+    let is_map = matches!(elements.first(), Some(Element::Entry(_)));
+    let mut values = Vec::new_in(allocator);
+    let mut entries = Vec::new_in(allocator);
+    for element in elements {
+        match (element, is_map) {
+            (Element::Value(value), false) => values.push(value),
+            (Element::Entry(entry), true) => entries.push(entry),
+            (Element::Value(value), true) => errors.push(ParseError {
+                kind: ParseErrorKind::MixedArrayAndMap,
+                span: value.span(),
+            }),
+            (Element::Entry(entry), false) => errors.push(ParseError {
+                kind: ParseErrorKind::MixedArrayAndMap,
+                span: entry.span,
+            }),
+        }
+    }
+
+    if is_map {
+        Expression::Map(allocator.alloc(MapExpression {
+            entries: alloc_slice(allocator, entries),
+            span,
+        }))
+    } else {
+        Expression::Array(allocator.alloc(ArrayExpression {
+            elements: alloc_slice(allocator, values),
+            span,
+        }))
+    }
 }
 
 /// A block used as an expression. `None` unless the cursor is at `{`.

@@ -3,10 +3,10 @@
 //! ```toml
 //! [package]
 //! name = "my-song"
-//! typed-music = "0.1"     # the language: the toolchain, and std/core with it
+//! typed-music = "0.2"     # the language: the toolchain, and std/core with it
 //!
 //! [dependencies]
-//! std  = "0.1"            # the rest of std: interval, chord, theory
+//! std  = "0.2"            # the rest of std: interval, chord, theory, progressions
 //! jazz = { git = "https://github.com/someone/tm-jazz", version = "1.2" }
 //! ```
 //!
@@ -222,10 +222,10 @@ mod tests {
             r#"
             [package]
             name = "song"
-            typed-music = "0.1"
+            typed-music = "0.2"
 
             [dependencies]
-            std = "0.1"
+            std = "0.2"
             jazz = { git = "https://example.com/tm-jazz", version = "1.2" }
             blues = { git = "https://example.com/mono", version = "~0.3", path = "/blues/" }
             "#,

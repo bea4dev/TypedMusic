@@ -1,6 +1,6 @@
 [package]
 name = "typed-music-package"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "TypedMusic projects: typed-music.toml, git dependencies, semver and the lockfile"
 

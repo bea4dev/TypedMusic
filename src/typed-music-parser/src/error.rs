@@ -42,6 +42,10 @@ pub enum ParseErrorKind {
     MissingFunctionBody,
     /// `static` in front of something that is not a member function.
     InvalidStaticModifier,
+    /// `export` somewhere other than in front of a top-level declaration.
+    InvalidExport,
+    /// `export import ...`: re-exporting is not supported.
+    ExportedImport,
     // ---------- types / interfaces / enums ----------
     MissingTypeName,
     MissingTypeBody,
@@ -92,6 +96,10 @@ pub enum ParseErrorKind {
     UnclosedArgumentList,
     UnclosedIndex,
     UnclosedArray,
+    /// `[a: 1, b]` / `[a, b: 1]`: array elements and map entries mixed.
+    MixedArrayAndMap,
+    /// `[a: ]`: an entry without its value.
+    MissingMapValue,
     MissingMemberName,
     MissingLambdaBody,
     UnclosedLambdaParams,
@@ -165,6 +173,8 @@ impl ParseErrorKind {
             ParseErrorKind::MissingReturnType => "syntax.missing_return_type",
             ParseErrorKind::MissingFunctionBody => "syntax.missing_function_body",
             ParseErrorKind::InvalidStaticModifier => "syntax.invalid_static_modifier",
+            ParseErrorKind::InvalidExport => "syntax.invalid_export",
+            ParseErrorKind::ExportedImport => "syntax.exported_import",
             ParseErrorKind::MissingTypeName => "syntax.missing_type_name",
             ParseErrorKind::MissingTypeBody => "syntax.missing_type_body",
             ParseErrorKind::UnclosedTypeBody => "syntax.unclosed_type_body",
@@ -212,6 +222,8 @@ impl ParseErrorKind {
             ParseErrorKind::UnclosedArgumentList => "syntax.unclosed_argument_list",
             ParseErrorKind::UnclosedIndex => "syntax.unclosed_index",
             ParseErrorKind::UnclosedArray => "syntax.unclosed_array",
+            ParseErrorKind::MixedArrayAndMap => "syntax.mixed_array_and_map",
+            ParseErrorKind::MissingMapValue => "syntax.missing_map_value",
             ParseErrorKind::MissingMemberName => "syntax.missing_member_name",
             ParseErrorKind::MissingLambdaBody => "syntax.missing_lambda_body",
             ParseErrorKind::UnclosedLambdaParams => "syntax.unclosed_lambda_params",

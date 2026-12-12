@@ -92,6 +92,14 @@ pub enum SemanticErrorKind {
     ModuleNotFound { module: String },
     /// `import { A } from "x"` where `x` declares no `A`.
     ImportNameNotFound { name: String, module: String },
+    /// An import of a declaration its module does not `export`.
+    NotExported { name: String, module: String },
+    /// An exported declaration whose signature names a declaration that is not exported.
+    PrivateInPublic { name: String, item: String },
+    /// `/// ---jp`: a doc comment section for a code that names no language.
+    UnknownDocLanguage { language: String },
+    /// Two sections of one doc comment in the same language.
+    DuplicateDocLanguage { language: String },
     /// Two `import *` supply different items under one name.
     AmbiguousName { name: String },
     UnknownName { name: String, suggestion: Option<String> },
@@ -227,7 +235,9 @@ impl SemanticErrorKind {
     pub fn severity(&self) -> Severity {
         match self {
             SemanticErrorKind::UnreachablePattern
-            | SemanticErrorKind::MeasureCountMismatch { .. } => Severity::Warning,
+            | SemanticErrorKind::MeasureCountMismatch { .. }
+            | SemanticErrorKind::UnknownDocLanguage { .. }
+            | SemanticErrorKind::DuplicateDocLanguage { .. } => Severity::Warning,
             _ => Severity::Error,
         }
     }
@@ -239,6 +249,10 @@ impl SemanticErrorKind {
             DuplicateDefinition { .. } => "semantics.duplicate_definition",
             ModuleNotFound { .. } => "semantics.module_not_found",
             ImportNameNotFound { .. } => "semantics.import_name_not_found",
+            NotExported { .. } => "semantics.not_exported",
+            UnknownDocLanguage { .. } => "semantics.unknown_doc_language",
+            DuplicateDocLanguage { .. } => "semantics.duplicate_doc_language",
+            PrivateInPublic { .. } => "semantics.private_in_public",
             AmbiguousName { .. } => "semantics.ambiguous_name",
             UnknownName { .. } => "semantics.unknown_name",
             UnknownType { .. } => "semantics.unknown_type",
@@ -367,7 +381,13 @@ impl SemanticErrorKind {
             | UnknownDynamic { name }
             | UnknownArticulation { name } => message.arg("name", name),
             ModuleNotFound { module } => message.arg("module", module),
-            ImportNameNotFound { name, module } => message.arg("name", name).arg("module", module),
+            ImportNameNotFound { name, module } | NotExported { name, module } => {
+                message.arg("name", name).arg("module", module)
+            }
+            PrivateInPublic { name, item } => message.arg("name", name).arg("item", item),
+            UnknownDocLanguage { language } | DuplicateDocLanguage { language } => {
+                message.arg("language", language)
+            }
             UnknownName { name, suggestion: s } | UnknownType { name, suggestion: s } => {
                 suggestion(message.arg("name", name), s)
             }
@@ -518,6 +538,9 @@ impl SemanticErrorKind {
                 Some(Message::key("semantics.hint_use_var"))
             }
             NonExhaustiveMatch { .. } => Some(Message::key("semantics.hint_add_wildcard")),
+            NotExported { name, .. } | PrivateInPublic { name, .. } => {
+                Some(Message::key("semantics.hint_export").arg("name", name))
+            }
             ModuleNotFound { module } if module.starts_with('@') => {
                 let package = module[1..].split('/').next().unwrap_or_default();
                 Some(Message::key("semantics.hint_package_module").arg("package", package))

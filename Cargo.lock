@@ -527,7 +527,7 @@ checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "typed-music"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde_json",
  "typed-music-diagnostics",
@@ -541,11 +541,11 @@ dependencies = [
 
 [[package]]
 name = "typed-music-diagnostics"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "typed-music-eval"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -556,21 +556,21 @@ dependencies = [
 
 [[package]]
 name = "typed-music-format"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "typed-music-parser",
 ]
 
 [[package]]
 name = "typed-music-grammar"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bnf_rules",
 ]
 
 [[package]]
 name = "typed-music-ide"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "typed-music-diagnostics",
  "typed-music-eval",
@@ -580,7 +580,7 @@ dependencies = [
 
 [[package]]
 name = "typed-music-lsp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "crossbeam-channel",
  "lsp-server",
@@ -599,7 +599,7 @@ dependencies = [
 
 [[package]]
 name = "typed-music-package"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "semver",
  "serde",
@@ -612,7 +612,7 @@ dependencies = [
 
 [[package]]
 name = "typed-music-parser"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "allocator-api2",
  "bumpalo",
@@ -622,7 +622,7 @@ dependencies = [
 
 [[package]]
 name = "typed-music-render"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libloading",
  "rustysynth",
@@ -634,7 +634,7 @@ dependencies = [
 
 [[package]]
 name = "typed-music-semantics"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "typed-music-diagnostics",
  "typed-music-parser",
@@ -642,7 +642,7 @@ dependencies = [
 
 [[package]]
 name = "typed-music-session"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",

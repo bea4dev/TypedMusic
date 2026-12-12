@@ -16,7 +16,7 @@
 //! const interface ChordTheory {
 //!     const static function init() -> This
 //!     const function check(let this, ctx: ChordContext, step: ChordEvent) -> [Violation]
-//!     const function score(let this, ctx: ChordContext, step: ChordEvent) -> real { 0.0 }
+//!     const function score(let this, ctx: ChordContext, step: ChordEvent) -> [Reason] { [] }
 //!     const function suggest(let this, ctx: ChordContext) -> [Chord] { [] }
 //! }
 //!
@@ -102,7 +102,9 @@ bnf_rules! {
     source             ::= [ lf ] [ top_items ]
 
     top_items          ::= top_item [ stmt_sep [ top_items ] ]
-    top_item           ::= import_decl | item | const_binding
+    top_item           ::= import_decl | exportable | "export" exportable
+    // `export` makes a declaration visible to the modules that import this one
+    exportable         ::= item | const_binding
 
     stmt_sep           ::= ";" [ lf ] | lf
 
@@ -311,8 +313,12 @@ bnf_rules! {
 
     literal            ::= integer | real | string | tagged_literal | "true" | "false" | "none"
 
-    array_literal      ::= "[" [ lf ] [ elements ] "]"
+    // [1, 2, 3] / ["ja": "...", "de": "..."]; `[:]` is the empty map
+    array_literal      ::= "[" [ lf ] [ array_body ] "]"
+    array_body         ::= elements | map_entries | ":"
     elements           ::= expr [ list_sep [ elements ] ]
+    map_entries        ::= map_entry [ list_sep [ map_entries ] ]
+    map_entry          ::= expr ":" [ lf ] expr
 
     // new Song { tempo: 120, tracks: [...] }
     new_expr           ::= "new" path [ generic_args ] "{" [ lf ] [ field_inits ] "}"

@@ -132,7 +132,7 @@
         },
         {
           "name": "keyword.control.import.typedmusic",
-          "match": "\\b(import|from|as)\\b"
+          "match": "\\b(import|export|from|as)\\b"
         },
         {
           "name": "storage.modifier.typedmusic",

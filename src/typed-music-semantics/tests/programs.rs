@@ -114,10 +114,10 @@ fn layouts_place_every_item() {
 fn modules_import_each_other() {
     let lib = r#"
 import * from "./shared"
-const type Tempo { bpm: int }
-const DEFAULT = new Tempo { bpm: BASE }
+export const type Tempo { bpm: int }
+export const DEFAULT = new Tempo { bpm: BASE }
 "#;
-    let shared = "const BASE = 120";
+    let shared = "export const BASE = 120";
     let main = r#"
 import { DEFAULT as START, Tempo } from "./songs/lib"
 const SLOW: Tempo = new Tempo { bpm: START.bpm / 2 * 2 }
@@ -128,4 +128,37 @@ const SLOW: Tempo = new Tempo { bpm: START.bpm / 2 * 2 }
     // `START.bpm / 2` is a rational, and `* 2` keeps it one
     assert_eq!(kinds.len(), 1, "{}", common::report(&analysis));
     assert!(matches!(kinds[0], typed_music_semantics::SemanticErrorKind::TypeMismatch { .. }));
+}
+
+#[test]
+fn only_exported_declarations_leave_their_module() {
+    use typed_music_semantics::SemanticErrorKind;
+
+    let lib = r#"
+const type Hidden { x: int }
+export const type Shown { x: int }
+const SECRET = 1
+export const OPEN = SECRET + 1
+export function make(x: int) -> Hidden { new Hidden { x: x } }
+export const function fine(x: int) -> Shown { new Shown { x: x } }
+"#;
+    let main = r#"
+import * from "./lib"
+import { SECRET as S } from "./lib"
+const A = OPEN + SECRET + S
+const B: Shown = fine(1)
+"#;
+    let program = common::program(main, &[("lib", lib)]);
+    let analysis = analyze(&program);
+    let mut kinds: Vec<String> = analysis
+        .errors
+        .iter()
+        .map(|error| match &error.kind {
+            SemanticErrorKind::NotExported { name, .. } => format!("not exported: {name}"),
+            SemanticErrorKind::PrivateInPublic { name, item } => format!("{item} uses {name}"),
+            other => format!("{other:?}"),
+        })
+        .collect();
+    kinds.sort();
+    assert_eq!(kinds, ["make uses Hidden", "not exported: SECRET", "not exported: SECRET"], "{}", common::report(&analysis));
 }

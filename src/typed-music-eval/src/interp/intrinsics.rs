@@ -51,6 +51,58 @@ impl<'a, 'ast> Interp<'a, 'ast> {
             }
         }
 
+        if let (Some(Value::Map(entries)), "Map") = (&this, owner) {
+            match name {
+                "insert" => {
+                    let mut entries = entries.clone();
+                    let (key, value) = (arg(0), arg(1));
+                    let map = Arc::make_mut(&mut entries);
+                    match map.iter_mut().find(|(existing, _)| *existing == key) {
+                        Some(entry) => entry.1 = value,
+                        None => map.push((key, value)),
+                    }
+                    return Ok((Value::Unit, Some(Value::Map(entries))));
+                }
+                "remove" => {
+                    let mut entries = entries.clone();
+                    let key = arg(0);
+                    let map = Arc::make_mut(&mut entries);
+                    let removed = map
+                        .iter()
+                        .position(|(existing, _)| *existing == key)
+                        .map(|at| map.remove(at).1);
+                    return Ok((Value::optional(removed), Some(Value::Map(entries))));
+                }
+                _ => {}
+            }
+        }
+
+        if let (Some(text), "Text", "arg") = (&this, owner, name) {
+            let Some(mut localized) = self.localized(text) else {
+                return self.unknown(site);
+            };
+            let hole = format!("{{{}}}", arg(0).as_str().unwrap_or_default());
+            let value = arg(1);
+            let words = |language: Option<&str>| -> String {
+                match self.localized(&value) {
+                    Some(inner) => match language {
+                        Some(language) => inner.pick(language).to_string(),
+                        None => inner.en,
+                    },
+                    None => {
+                        let mut out = String::new();
+                        describe(&value, &mut out);
+                        out
+                    }
+                }
+            };
+            localized.en = localized.en.replace(&hole, &words(None));
+            for (language, translation) in &mut localized.translations {
+                *translation = translation.replace(&hole, &words(Some(language)));
+            }
+            return Ok((self.text_value(&localized)?, None));
+        }
+
         let value = match (owner, name, &this) {
             // ---- numbers -------------------------------------------------------------
             ("int", _, Some(Value::Int(value))) => {
@@ -108,6 +160,18 @@ impl<'a, 'ast> Interp<'a, 'ast> {
             },
 
             // ---- collections --------------------------------------------------------
+            ("Map", _, Some(Value::Map(entries))) => {
+                let found = |key: &Value<'ast>| entries.iter().find(|(existing, _)| existing == key);
+                match name {
+                    "len" => Value::Int(entries.len() as i64),
+                    "is_empty" => Value::Bool(entries.is_empty()),
+                    "get" => Value::optional(found(&arg(0)).map(|(_, value)| value.clone())),
+                    "contains_key" => Value::Bool(found(&arg(0)).is_some()),
+                    "keys" => Value::array(entries.iter().map(|(key, _)| key.clone()).collect()),
+                    "values" => Value::array(entries.iter().map(|(_, value)| value.clone()).collect()),
+                    _ => return self.unknown(site),
+                }
+            }
             ("Array", _, Some(Value::Array(values))) => {
                 let values = values.clone();
                 match name {

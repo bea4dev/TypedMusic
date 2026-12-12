@@ -57,9 +57,9 @@ fn packages_from_git_are_fetched_and_checked() {
     let voicing = workspace.path().join("tm-voicing");
     std::fs::create_dir_all(&voicing).unwrap();
     git(&voicing, &["init", "-q", "-b", "main"]);
-    let shell = |name: &str| format!("/// The {name} voicing.\nconst {name}: int = 4\n");
+    let shell = |name: &str| format!("/// The {name} voicing.\nexport const {name}: int = 4\n");
     commit(&voicing, &[("typed-music.toml", "[package]\nname = \"voicing\"\n"), ("shell.tm", &shell("SHELL"))], "v1.0.0", true);
-    commit(&voicing, &[("shell.tm", &format!("{}const ROOTLESS: int = 3\n", shell("SHELL")))], "v1.1.0", false);
+    commit(&voicing, &[("shell.tm", &format!("{}export const ROOTLESS: int = 3\n", shell("SHELL")))], "v1.1.0", false);
 
     // a jazz package in a directory of a bigger repository, needing voicing 1.1
     let mono = workspace.path().join("mono");
@@ -73,8 +73,8 @@ fn packages_from_git_are_fetched_and_checked() {
         &mono,
         &[
             ("jazz/typed-music.toml", &jazz_manifest),
-            ("jazz/ii-v.tm", "import { ROOTLESS } from \"@voicing/shell\"\nimport * from \"./lib/tones\"\n\nconst VOICES: int = ROOTLESS + TONES\n"),
-            ("jazz/lib/tones.tm", "const TONES: int = 1\n"),
+            ("jazz/ii-v.tm", "import { ROOTLESS } from \"@voicing/shell\"\nimport * from \"./lib/tones\"\n\nexport const VOICES: int = ROOTLESS + TONES\n"),
+            ("jazz/lib/tones.tm", "export const TONES: int = 1\n"),
             ("README.md", "not a package file"),
         ],
         "jazz/v0.2.0",
@@ -114,13 +114,13 @@ fn packages_from_git_are_fetched_and_checked() {
     assert_eq!(project.module_of(&jazz_dir.join("lib/tones.tm")).as_deref(), Some("@jazz/lib/tones"));
 
     // a new release is not taken until asked for
-    commit(&mono, &[("jazz/ii-v.tm", "const VOICES: int = 0\n")], "jazz/v0.2.1", false);
+    commit(&mono, &[("jazz/ii-v.tm", "export const VOICES: int = 0\n")], "jazz/v0.2.1", false);
     let said = say(&fetch(&song, &mut remote, &cache).unwrap());
     assert_eq!(said, "the packages are up to date");
     let said = say(&update(&song, &["jazz".to_string()], &mut remote, &cache).unwrap());
     assert!(said.contains("jazz: 0.2.0 -> 0.2.1"), "{said}");
     let project = Project::open_with(&song, Some(cache.clone()));
-    assert_eq!(std::fs::read_to_string(project.module_path("@jazz/ii-v").unwrap()).unwrap(), "const VOICES: int = 0\n");
+    assert_eq!(std::fs::read_to_string(project.module_path("@jazz/ii-v").unwrap()).unwrap(), "export const VOICES: int = 0\n");
 
     // a tag moved under the lock is refused
     git(&mono, &["tag", "-f", "jazz/v0.2.1", "HEAD~1"]);

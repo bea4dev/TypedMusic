@@ -44,6 +44,15 @@ impl<'c, 'a, 'ast> Checker<'c, 'a, 'ast> {
             }
             Literal::String(text) => {
                 self.check_escapes(text.value, text.span.start);
+                // where a `Text` is wanted, the literal is one, with only English: the
+                // evaluator reads that from the literal's recorded type
+                let wants_text = expect
+                    .ty()
+                    .map(|ty| self.infer.shallow(ty))
+                    .is_some_and(|ty| matches!(ty, Type::Named { symbol, .. } if symbol == lang.text));
+                if wants_text {
+                    return Type::named(lang.text);
+                }
                 lang.string()
             }
             Literal::Bool(_) => lang.bool(),

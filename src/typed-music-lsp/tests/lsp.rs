@@ -160,6 +160,16 @@ fn an_editing_session() {
     assert_eq!(edit["range"], placeholder["range"]);
     assert!(edit["newText"].as_str().is_some_and(|text| !text.is_empty()));
 
+    // completion at the `?` offers the same candidates first, in the same order
+    let completion = client.request(
+        "textDocument/completion",
+        json!({ "textDocument": { "uri": uri }, "position": placeholder["range"]["end"] }),
+    );
+    let items = completion.as_array().unwrap();
+    assert_eq!(items[0]["label"], edit["newText"], "{completion}");
+    assert_eq!(items[0]["textEdit"]["range"], placeholder["range"]);
+    assert_eq!(items[0]["preselect"], true);
+
     // hover on a chord and on a name
     let hover = client.request(
         "textDocument/hover",

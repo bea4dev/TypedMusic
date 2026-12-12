@@ -3,7 +3,7 @@
 mod common;
 
 use common::{check, evaluation, render, run};
-use typed_music_diagnostics::{Diagnostic, Severity};
+use typed_music_diagnostics::{Catalog, Diagnostic, Localized, Severity};
 
 fn placeholder<'d>(diagnostics: &'d [Diagnostic], key: &str) -> &'d Diagnostic {
     diagnostics
@@ -53,7 +53,9 @@ const chords MAIN: InKey + NoSevenths = chords in C major {
     );
     let warning = &outcome.diagnostics.iter().find(|d| d.severity == Severity::Warning).unwrap();
     assert_eq!(warning.message.argument("theory"), Some("InKey"));
-    assert_eq!(warning.message.argument("message"), Some("the root is not in the key"));
+    let message = Localized::from_argument(warning.message.argument("message").unwrap());
+    assert_eq!(message.en, "the root is not in the key");
+    assert_eq!(message.pick("ja"), "ルートがキーに含まれていません");
     // the label points at the theory in the binding
     let label = &warning.labels[0];
     assert_eq!(program.units[label.file as usize].ast.text(&label.span), "InKey");
@@ -118,8 +120,17 @@ const type Cadence: ChordTheory {
         }
         []
     }
-    const function score(let this, ctx: ChordContext, step: ChordEvent) -> real {
-        if step.chord.is_some() && step.chord.unwrap().symbol == "G7" { 2.0 } else { 0.0 }
+    const function score(let this, ctx: ChordContext, step: ChordEvent) -> [Reason] {
+        if step.chord.is_some() && step.chord.unwrap().symbol == "G7" {
+            return [new Reason {
+                points: 2.0,
+                message: new Text {
+                    en: "a dominant before {tonic}",
+                    translations: ["ja": "{tonic} の前のドミナント"],
+                }.arg("tonic", "C"),
+            }]
+        }
+        []
     }
     const function suggest(let this, ctx: ChordContext) -> [Chord] {
         [chord"F", chord"Db", chord"G7", chord"F"]
@@ -131,6 +142,19 @@ const chords MAIN: Cadence = chords in C major { | C | ? | C | }
     );
     let diagnostic = placeholder(&outcome.diagnostics, "evaluation.chord_placeholder");
     assert_eq!(fixes(diagnostic), ["G7", "F"]);
+
+    // each candidate carries its points and the reasons for them
+    let best = &diagnostic.fixes[0];
+    assert_eq!(best.score.map(|points| points.to_string()).as_deref(), Some("+2"));
+    assert_eq!(best.reasons.len(), 1);
+    assert_eq!(best.reasons[0].theory, "Cadence");
+    let japanese = Catalog::for_language("ja");
+    assert_eq!(japanese.render(&best.reasons[0].message), "C の前のドミナント");
+    assert_eq!(japanese.render(&best.message), "`G7` と書く (+2)");
+    assert!(diagnostic.fixes[1].reasons.is_empty());
+    // and the diagnostic lists them: a line per candidate, then a line per reason
+    let hints: Vec<String> = diagnostic.hints.iter().map(|hint| japanese.render(hint)).collect();
+    assert_eq!(hints, ["1. `G7` +2", "    +2 C の前のドミナント (Cadence)", "2. `F` 0"]);
 }
 
 #[test]

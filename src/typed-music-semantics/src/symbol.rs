@@ -94,6 +94,20 @@ pub enum SyntaxRef<'ast> {
     GenericParam(&'ast GenericParam<'ast, 'ast>),
 }
 
+impl SyntaxRef<'_> {
+    /// The `export` in front of a top-level declaration.
+    pub fn export_keyword(&self) -> Option<Range<usize>> {
+        match self {
+            SyntaxRef::Type(declaration) => declaration.modifiers.export_keyword.clone(),
+            SyntaxRef::Interface(declaration) => declaration.modifiers.export_keyword.clone(),
+            SyntaxRef::Enum(declaration) => declaration.modifiers.export_keyword.clone(),
+            SyntaxRef::Function(declaration) => declaration.modifiers.export_keyword.clone(),
+            SyntaxRef::Const(binding) => binding.export_keyword.clone(),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Symbol<'ast> {
     pub kind: SymbolKind,
@@ -109,6 +123,8 @@ pub struct Symbol<'ast> {
     /// Declared in a std module and implemented by the compiler: a function without a
     /// body, or one of the types that cannot be built with `new`.
     pub is_intrinsic: bool,
+    /// A top-level item declared `export`: visible to the modules that import its module.
+    pub is_exported: bool,
     /// Members in declaration order: the items of a module, the fields, functions and
     /// associated types of a type or an interface, the variants of an enum.
     pub members: Vec<SymbolId>,

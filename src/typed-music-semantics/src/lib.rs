@@ -32,6 +32,7 @@
 /// project's `typed-music = "..."` requirement is checked against it.
 pub const LANGUAGE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+pub mod docs;
 pub mod error;
 pub mod program;
 pub mod rational;
@@ -122,6 +123,7 @@ impl<'ast> Analysis<'ast> {
 pub fn analyze(program: &Program) -> Analysis<'_> {
     let (table, mut errors) = semantics::collect::collect(program);
     let scopes = semantics::scope::build_scopes(program, &table, &mut errors);
+    errors.extend(docs::lint(program));
     let lang = find_lang_items(&table, &scopes);
 
     let (signatures, resolve_errors) = Resolve {
@@ -174,7 +176,9 @@ fn find_lang_items(table: &SymbolTable, scopes: &Scopes) -> LangItems {
         rational: item("rational"),
         real: item("real"),
         string: item("string"),
+        text: item("Text"),
         array: item("Array"),
+        map: item("Map"),
         optional: item("Optional"),
         range: item("Range"),
         pitch_class: item("PitchClass"),

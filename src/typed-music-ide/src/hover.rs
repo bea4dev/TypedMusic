@@ -115,8 +115,14 @@ impl<'a, 'ast> Ide<'a, 'ast> {
         }
     }
 
-    /// The `///` comment right above a declaration that starts at `start`.
+    /// The `///` comment right above a declaration that starts at `start`, in the reader's
+    /// language when it has sections for several (see [`typed_music_semantics::docs`]).
     pub fn doc_comment(&self, file: FileId, start: usize) -> String {
+        typed_music_semantics::docs::localize(&self.raw_doc_comment(file, start), self.catalog.language())
+    }
+
+    /// The `///` comment right above a declaration, every language in it.
+    pub fn raw_doc_comment(&self, file: FileId, start: usize) -> String {
         let ast = &self.analysis.program.unit(file).ast;
         let source = ast.source();
         let mut lines: Vec<&str> = Vec::new();

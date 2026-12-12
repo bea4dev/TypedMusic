@@ -2,7 +2,7 @@
   "name": "typed-music",
   "displayName": "TypedMusic",
   "description": "TypedMusic: checking, formatting and running, with the notes lit up as they sound",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "typed-music",
   "private": true,
   "engines": {

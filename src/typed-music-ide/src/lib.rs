@@ -28,6 +28,7 @@ mod hover;
 pub mod index;
 mod line_index;
 pub mod music;
+pub mod patterns;
 mod outline;
 mod tokens;
 
@@ -41,6 +42,7 @@ pub use hints::{Hint, HintKind, HintOptions};
 pub use hover::HoverInfo;
 pub use index::{Index, Reference, Target};
 pub use line_index::{LineColumn, LineIndex};
+pub use patterns::PatternLibrary;
 pub use outline::{Lens, LensKind, Outline, OutlineKind, SignatureHelp};
 pub use tokens::{TOKEN_MODIFIERS, TOKEN_TYPES, Token, TokenType};
 
@@ -84,6 +86,8 @@ pub struct Ide<'a, 'ast> {
     resolver: Resolver<'a, 'ast>,
     theory: Theory,
     catalog: Catalog,
+    /// The progressions a chord body may be completed with.
+    patterns: Option<&'a PatternLibrary>,
 }
 
 impl<'a, 'ast> Ide<'a, 'ast> {
@@ -95,7 +99,14 @@ impl<'a, 'ast> Ide<'a, 'ast> {
             resolver: Resolver::new(analysis),
             theory: Theory::read(analysis),
             catalog: Catalog::for_language(language),
+            patterns: None,
         }
+    }
+
+    /// Offers the library's progressions in chord bodies.
+    pub fn with_patterns(mut self, patterns: &'a PatternLibrary) -> Self {
+        self.patterns = Some(patterns);
+        self
     }
 
     fn say(&self, message: Message) -> String {

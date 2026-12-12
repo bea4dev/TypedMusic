@@ -42,6 +42,18 @@ impl<'a, 'ast> Interp<'a, 'ast> {
                 }
                 Ok(Value::array(values))
             }
+            Expression::Map(map) => {
+                let mut entries = Vec::with_capacity(map.entries.len());
+                for entry in map.entries {
+                    let key = self.expression(frame, &entry.key)?;
+                    let value = match &entry.value {
+                        Ok(value) => self.expression(frame, value)?,
+                        Err(()) => return self.fail(EvalErrorKind::NotEvaluable, frame.file, &entry.span),
+                    };
+                    entries.push((key, value));
+                }
+                Ok(Value::map(entries))
+            }
             Expression::New(new) => self.new_value(frame, new),
             Expression::Block(block) => self.block(frame, block),
             Expression::If(expression) => self.if_expression(frame, expression),

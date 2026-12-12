@@ -14,9 +14,11 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 mod catalog;
+mod localized;
 mod render;
 
 pub use catalog::{Catalog, LANGUAGES, language_from_locale};
+pub use localized::{Localized, language_matches};
 pub use render::{Reporter, Sources, line_column};
 
 /// A catalog key with the values for its placeholders: `{expected}` in the template is
@@ -38,6 +40,18 @@ impl Message {
     pub fn arg(mut self, name: impl Into<Cow<'static, str>>, value: impl ToString) -> Self {
         self.args.push((name.into(), value.to_string()));
         self
+    }
+
+    /// An argument a program wrote in several languages: the catalog picks the one it
+    /// renders in, or English.
+    pub fn localized(mut self, name: impl Into<Cow<'static, str>>, text: &Localized) -> Self {
+        self.args.push((name.into(), text.encode()));
+        self
+    }
+
+    /// A message that is just text a program wrote: `ui.text`.
+    pub fn text(text: &Localized) -> Self {
+        Message::key("ui.text").localized("text", text)
     }
 
     /// A list argument, joined the way the catalog's `ui.list_separator` says.
@@ -115,6 +129,51 @@ pub struct TextEdit {
 pub struct Fix {
     pub message: Message,
     pub edits: Vec<TextEdit>,
+    /// For a candidate the theories ranked: its total.
+    pub score: Option<Points>,
+    /// Why it got its score, as the theories said.
+    pub reasons: Vec<Reason>,
+}
+
+/// A score, kept in hundredths so that it compares and hashes exactly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Points(pub i64);
+
+impl Points {
+    pub fn from_f64(points: f64) -> Points {
+        Points((points * 100.0).round() as i64)
+    }
+
+    pub fn to_f64(self) -> f64 {
+        self.0 as f64 / 100.0
+    }
+}
+
+/// `+3`, `-0.5`, `0`: signed, with no more decimals than it needs.
+impl std::fmt::Display for Points {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let sign = match self.0.signum() {
+            1 => "+",
+            -1 => "-",
+            _ => "",
+        };
+        let whole = self.0.abs() / 100;
+        let fraction = self.0.abs() % 100;
+        match fraction {
+            0 => write!(f, "{sign}{whole}"),
+            _ if fraction % 10 == 0 => write!(f, "{sign}{whole}.{}", fraction / 10),
+            _ => write!(f, "{sign}{whole}.{fraction:02}"),
+        }
+    }
+}
+
+/// One part of a candidate's score: how many points a theory gave, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Reason {
+    pub points: Points,
+    /// The theory that gave it, as it is written: `InKey`.
+    pub theory: String,
+    pub message: Message,
 }
 
 impl Fix {
@@ -127,7 +186,16 @@ impl Fix {
                 span,
                 text: text.into(),
             }],
+            score: None,
+            reasons: Vec::new(),
         }
+    }
+
+    /// The same fix, with the score the theories gave it and their reasons.
+    pub fn scored(mut self, score: Points, reasons: Vec<Reason>) -> Self {
+        self.score = Some(score);
+        self.reasons = reasons;
+        self
     }
 }
 

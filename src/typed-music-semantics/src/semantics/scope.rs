@@ -10,6 +10,9 @@
 //! items under one name make that name ambiguous, which is an error only where the name
 //! is used. Imports are not re-exported: `import *` brings in a module's own
 //! declarations, not what that module imported.
+//!
+//! Only declarations marked `export` leave their module: an import (of either kind) and
+//! the prelude see a module's exported items, never the rest.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -23,6 +26,8 @@ use crate::symbol::{FileId, SymbolId, SymbolTable};
 #[derive(Debug, Default)]
 pub struct ModuleScope<'ast> {
     pub own: HashMap<&'ast str, SymbolId>,
+    /// The part of `own` declared `export`.
+    pub exported: HashMap<&'ast str, SymbolId>,
     pub named_imports: HashMap<&'ast str, SymbolId>,
     pub glob_imports: Vec<FileId>,
 }
@@ -57,7 +62,7 @@ impl<'ast> Scopes<'ast> {
 
         let mut found: Option<SymbolId> = None;
         for module in &scope.glob_imports {
-            if let Some(symbol) = self.module(*module).own.get(name) {
+            if let Some(symbol) = self.module(*module).exported.get(name) {
                 match found {
                     Some(previous) if previous != *symbol => return Lookup::Ambiguous,
                     _ => found = Some(*symbol),
@@ -69,11 +74,25 @@ impl<'ast> Scopes<'ast> {
         }
 
         if let Some(prelude) = self.prelude
-            && let Some(symbol) = self.module(prelude).own.get(name)
+            && let Some(symbol) = self.module(prelude).exported.get(name)
         {
             return Lookup::Found(*symbol);
         }
         Lookup::NotFound
+    }
+
+    /// A module `file` imports whole that declares `name` without exporting it: for
+    /// telling "not exported" apart from "unknown".
+    pub fn hidden_in(&self, file: FileId, name: &str) -> Option<FileId> {
+        self.module(file)
+            .glob_imports
+            .iter()
+            .chain(self.prelude.iter())
+            .copied()
+            .find(|module| {
+                let scope = self.module(*module);
+                scope.own.contains_key(name) && !scope.exported.contains_key(name)
+            })
     }
 
     /// Every name visible at the top level of `file`, for "did you mean" suggestions.
@@ -86,14 +105,15 @@ impl<'ast> Scopes<'ast> {
             .iter()
             .chain(self.prelude.iter())
         {
-            names.extend(self.module(*module).own.keys().copied());
+            names.extend(self.module(*module).exported.keys().copied());
         }
         names.sort_unstable();
         names.dedup();
         names
     }
 
-    /// The prelude's own declaration with this name.
+    /// The prelude's own declaration with this name, exported or not: the compiler's
+    /// own way to the language items.
     pub fn prelude_item(&self, name: &str) -> Option<SymbolId> {
         self.prelude
             .and_then(|prelude| self.module(prelude).own.get(name).copied())
@@ -109,14 +129,20 @@ pub(crate) fn build_scopes<'ast>(
         .files()
         .map(|file| {
             let module = table.module(file);
-            let own = table
+            let own: HashMap<&'ast str, SymbolId> = table
                 .symbol(module)
                 .members
                 .iter()
                 .map(|member| (table.symbol(*member).name, *member))
                 .collect();
+            let exported = own
+                .iter()
+                .filter(|(_, symbol)| table.symbol(**symbol).is_exported)
+                .map(|(name, symbol)| (*name, *symbol))
+                .collect();
             ModuleScope {
                 own,
+                exported,
                 ..ModuleScope::default()
             }
         })
@@ -171,6 +197,24 @@ pub(crate) fn build_scopes<'ast>(
                             ));
                             continue;
                         };
+                        // still imported, so the uses do not pile up errors of their own
+                        if !table.symbol(imported).is_exported {
+                            errors.push(
+                                SemanticError::new(
+                                    SemanticErrorKind::NotExported {
+                                        name: import_name.name.value.to_string(),
+                                        module: program.unit(target).module.clone(),
+                                    },
+                                    file,
+                                    import_name.name.span.clone(),
+                                )
+                                .with_label(
+                                    table.symbol(imported).file,
+                                    table.symbol(imported).span.clone(),
+                                    "ui.declared_here",
+                                ),
+                            );
+                        }
                         let local = match &import_name.alias {
                             Some(Ok(alias)) => alias,
                             _ => &import_name.name,

@@ -68,12 +68,19 @@ pub(crate) fn parse_statement<'input, 'allocator>(
 ) -> Option<Statement<'input, 'allocator>> {
     let anchor = lexer.cast_anchor();
 
+    if lexer.kind() == TokenKind::Export {
+        errors.push(error_here(lexer, ParseErrorKind::InvalidExport));
+        lexer.next();
+        return parse_statement(lexer, errors, allocator);
+    }
+
     match lexer.kind() {
         TokenKind::Const | TokenKind::Let | TokenKind::Var if starts_binding(lexer) => {
-            Some(Statement::Binding(parse_binding(lexer, errors, allocator)))
+            Some(Statement::Binding(parse_binding(lexer, errors, allocator, None)))
         }
         TokenKind::Const if lexer.lookahead(1) == TokenKind::Function => {
             let modifiers = Modifiers {
+                export_keyword: None,
                 const_keyword: Some(lexer.take_span()),
                 static_keyword: None,
             };

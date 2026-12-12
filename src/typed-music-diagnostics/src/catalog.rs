@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 
-use crate::Message;
+use crate::{Localized, Message};
 
 /// Language codes with a catalog, English first.
 pub const LANGUAGES: &[(&str, &str)] = &[
@@ -33,6 +33,9 @@ pub fn language_from_locale(locale: &str) -> Option<&'static str> {
 }
 
 pub struct Catalog {
+    /// The language asked for, which may have no catalog of its own: a program's text
+    /// can still have a translation for it.
+    language: String,
     entries: HashMap<String, String>,
     fallback: HashMap<String, String>,
 }
@@ -47,6 +50,7 @@ impl Catalog {
             .map(|(_, text)| *text)
             .unwrap_or(english);
         Catalog {
+            language: language.to_string(),
             entries: parse(text),
             fallback: parse(english),
         }
@@ -61,6 +65,11 @@ impl Catalog {
             .unwrap_or_default()
     }
 
+    /// The language code it was made for.
+    pub fn language(&self) -> &str {
+        &self.language
+    }
+
     pub fn text(&self, key: &str) -> Option<&str> {
         self.entries
             .get(key)
@@ -72,7 +81,12 @@ impl Catalog {
     pub fn render(&self, message: &Message) -> String {
         let template = self.text(&message.key).unwrap_or(&message.key);
         let separator = self.text("ui.list_separator").unwrap_or(", ");
-        fill(template, &message.args, separator)
+        fill(template, &message.args, separator, &self.language)
+    }
+
+    /// A program's text in this language.
+    pub fn pick<'t>(&self, text: &'t Localized) -> &'t str {
+        text.pick(&self.language)
     }
 }
 
@@ -81,6 +95,7 @@ fn fill(
     template: &str,
     args: &[(std::borrow::Cow<'static, str>, String)],
     separator: &str,
+    language: &str,
 ) -> String {
     let mut out = String::with_capacity(template.len());
     let mut rest = template;
@@ -108,7 +123,10 @@ fn fill(
         };
         let name = &rest[1..close];
         match args.iter().find(|(candidate, _)| candidate == name) {
-            Some((_, value)) => out.push_str(&value.replace(LIST_SEPARATOR_MARK, separator)),
+            Some((_, value)) => match Localized::decode(value) {
+                Some(text) => out.push_str(text.pick(language)),
+                None => out.push_str(&value.replace(LIST_SEPARATOR_MARK, separator)),
+            },
             None => out.push_str(&rest[..=close]),
         }
         rest = &rest[close + 1..];
@@ -198,10 +216,16 @@ mod tests {
             .arg("expected", "int")
             .list("missing", &["A".to_string(), "B".to_string()]);
         assert_eq!(
-            fill("{expected}: {missing} {{literal}}", &message.args, ", "),
+            fill("{expected}: {missing} {{literal}}", &message.args, ", ", "en"),
             "int: A, B {literal}"
         );
-        assert_eq!(fill("{unknown}", &message.args, ", "), "{unknown}");
+        assert_eq!(fill("{unknown}", &message.args, ", ", "en"), "{unknown}");
+        let localized = Message::text(&Localized {
+            en: "hello".into(),
+            translations: vec![("ja".into(), "こんにちは".into())],
+        });
+        assert_eq!(Catalog::for_language("ja").render(&localized), "こんにちは");
+        assert_eq!(Catalog::for_language("de").render(&localized), "hello");
     }
 
     #[test]

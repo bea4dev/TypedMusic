@@ -280,3 +280,64 @@ fn implementations_of_an_interface() {
         assert_eq!(found[0].span.start, nth(source, "area", 1));
     });
 }
+
+#[test]
+fn doc_comments_speak_the_reader_s_language() {
+    let source = "/// The tempo.\n///\n/// In beats a minute.\n/// ---ja\n/// テンポ\n///\n/// 1 分あたりの拍数。\nconst TEMPO = 96\nconst B = TEMPO\n";
+    let hover = |language: &str| {
+        let source = source.to_string();
+        let language = language.to_string();
+        typed_music_eval::with_stack(move || {
+            let mut loader = MemoryLoader::new([("main", source.as_str())]);
+            let program = Program::load("main", &mut loader);
+            let analysis = analyze(&program);
+            let ide = Ide::new(&analysis, &language);
+            let file = program.entry().unwrap();
+            ide.hover(file, source.rfind("TEMPO").unwrap()).unwrap().markdown
+        })
+    };
+    let japanese = hover("ja");
+    assert!(japanese.contains("テンポ\n\n1 分あたりの拍数。"), "{japanese}");
+    assert!(!japanese.contains("---ja") && !japanese.contains("beats"), "{japanese}");
+    let english = hover("en");
+    assert!(english.contains("The tempo.") && !english.contains("テンポ"), "{english}");
+}
+
+#[test]
+fn a_doc_language_that_is_no_language_is_a_warning() {
+    let source = "/// x\n/// ---jp\n/// y\n/// ---ja\n/// z\n/// ---ja\n/// w\nconst A = 1\n";
+    let mut loader = MemoryLoader::new([("main", source)]);
+    let program = Program::load("main", &mut loader);
+    let analysis = analyze(&program);
+    let keys: Vec<&str> = analysis.errors.iter().map(|error| error.kind.message_key()).collect();
+    assert_eq!(keys, ["semantics.unknown_doc_language", "semantics.duplicate_doc_language"]);
+}
+
+#[test]
+fn chord_bodies_complete_well_known_progressions() {
+    let source = "const chords MAIN = chords in D major, 4/4 {\n    | GM7 | A7 | \n}\n";
+    let library = typed_music_ide::PatternLibrary::read(
+        &typed_music_semantics::program::STD_MODULES
+            .iter()
+            .map(|(name, source)| (name.to_string(), source.to_string()))
+            .collect::<Vec<_>>(),
+        typed_music_semantics::program::STD_MODULES,
+    );
+    let source_text = source.to_string();
+    let (labels, royal) = typed_music_eval::with_stack(move || {
+        let mut loader = MemoryLoader::new([("main", source_text.as_str())]);
+        let program = Program::load("main", &mut loader);
+        let analysis = analyze(&program);
+        let ide = Ide::new(&analysis, "ja").with_patterns(&library);
+        let file = program.entry().unwrap();
+        let at = source_text.find("A7 | ").unwrap() + "A7 | ".len();
+        let found = ide.completions(file, at);
+        let progressions: Vec<_> = found.iter().filter(|item| item.kind == CompletionKind::Progression).cloned().collect();
+        let royal = progressions.first().cloned().unwrap();
+        (progressions.iter().map(|item| item.label.clone()).collect::<Vec<_>>(), royal)
+    });
+    // IV–V in D major: the royal road goes on with iii–vi, in D
+    assert_eq!(royal.insert, "F#m7 | Bm7 |", "{labels:?}");
+    assert_eq!(royal.detail, "王道進行 (IV–V–iii–vi)");
+    assert!(royal.documentation.contains("`GM7 | A7 | F#m7 | Bm7 |`"), "{}", royal.documentation);
+}

@@ -769,3 +769,25 @@ fn trees_survive_errors() {
         );
     }
 }
+
+#[test]
+fn export_marks_top_level_items() {
+    let source = "export const A = 1\nexport const type T { x: int }\nexport function f() {}\nconst B = 2\n";
+    let ast = parse_ok(source);
+    let exported: Vec<bool> = ast.ast().items.iter().map(|item| item.export_keyword().is_some()).collect();
+    assert_eq!(exported, [true, true, true, false]);
+    // the item's span starts at `export`, so its doc comment is found above it
+    assert_eq!(ast.ast().items[0].span().start, 0);
+    assert_eq!(binding(&ast, "A").span.start, 0);
+
+    assert_eq!(error_kinds("export import * from \"x\""), [ParseErrorKind::ExportedImport]);
+    assert_eq!(error_kinds("function f() { export let x = 1 }"), [ParseErrorKind::InvalidExport]);
+}
+
+#[test]
+fn map_literals() {
+    parse_ok("const A = [:]\nconst B = [\"ja\": \"x\", \"en\":\n    \"y\"]\nconst C = [1, 2]\n");
+    assert_eq!(error_kinds("const A = [\"a\": 1, 2]"), [ParseErrorKind::MixedArrayAndMap]);
+    assert_eq!(error_kinds("const A = [1, \"a\": 2]"), [ParseErrorKind::MixedArrayAndMap]);
+    assert_eq!(error_kinds("const A = [\"a\": ]"), [ParseErrorKind::MissingMapValue]);
+}

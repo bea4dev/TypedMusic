@@ -22,6 +22,8 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use typed_music_diagnostics::Localized;
+
 use typed_music_parser::ast::Expression;
 use typed_music_semantics::types::{GenericValue, Substitution};
 use typed_music_semantics::{
@@ -314,6 +316,7 @@ impl<'a, 'ast> Interp<'a, 'ast> {
             Value::String(_) => lang.string(),
             Value::None => lang.optional(Type::Error),
             Value::Array(_) => lang.array(Type::Error),
+            Value::Map(_) => lang.map(Type::Error, Type::Error),
             Value::Range(..) => Type::named(lang.range),
             Value::Struct(value) => value.ty.clone(),
             Value::Enum(value) => value.ty.clone(),
@@ -402,6 +405,41 @@ impl<'a, 'ast> Interp<'a, 'ast> {
             .iter()
             .position(|field| self.a.table.symbol(*field).name == name)?;
         value.fields.get(index)
+    }
+
+    /// A `Text` value as English and translations; `None` for anything else. A plain
+    /// string is English only.
+    pub fn localized(&self, value: &Value<'ast>) -> Option<Localized> {
+        if let Value::String(text) = value {
+            return Some(Localized::plain(text.to_string()));
+        }
+        let ty = value.as_struct()?.ty.symbol()?;
+        if ty != self.a.lang.text {
+            return None;
+        }
+        let en = self.field(value, "en")?.as_str()?.to_string();
+        let translations = self
+            .field(value, "translations")
+            .and_then(Value::as_map)
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(|(language, text)| Some((language.as_str()?.to_string(), text.as_str()?.to_string())))
+            .collect();
+        Some(Localized { en, translations })
+    }
+
+    /// The `Text` value for English and translations.
+    pub fn text_value(&mut self, text: &Localized) -> R<'ast, Value<'ast>> {
+        let translations = Value::map(
+            text.translations
+                .iter()
+                .map(|(language, words)| (Value::string(language.as_str()), Value::string(words.as_str()))),
+        );
+        self.make_struct(
+            self.a.lang.text,
+            vec![("en", Value::string(text.en.as_str())), ("translations", translations)],
+            None,
+        )
     }
 
     /// A value of a std type, fields by name. Fields left out get their defaults.

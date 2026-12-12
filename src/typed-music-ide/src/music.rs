@@ -8,7 +8,8 @@
 use std::collections::HashMap;
 
 use typed_music_parser::ast::{
-    ChordRoot, ChordSymbol, ContextItem, Expression, KeySpec, Letter, Literal, MusicContext, PitchClass, TopItem,
+    ChordRoot, ChordSymbol, ContextItem, Expression, KeySpec, Letter, Literal, MusicContext, PitchClass, SourceFile,
+    TopItem,
 };
 use typed_music_semantics::{Analysis, FileId, SymbolKind, SyntaxRef};
 
@@ -149,10 +150,15 @@ pub struct Theory {
 
 impl Theory {
     pub fn read(analysis: &Analysis) -> Theory {
+        Theory::from_files(analysis.program.files().map(|file| analysis.program.unit(file).ast.ast()))
+    }
+
+    /// The qualities and intervals some syntax trees declare.
+    pub fn from_files<'s>(files: impl IntoIterator<Item = &'s SourceFile<'s, 's>>) -> Theory {
         let mut theory = Theory::default();
         let mut quality_fields = Vec::new();
-        for file in analysis.program.files() {
-            for item in analysis.program.unit(file).ast.ast().items.iter() {
+        for ast in files {
+            for item in ast.items.iter() {
                 let TopItem::Binding(binding) = item else { continue };
                 let (Ok(name), Ok(Expression::New(new))) = (&binding.name, &binding.value) else {
                     continue;

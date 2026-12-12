@@ -48,6 +48,28 @@ pub struct Signatures {
     pub consts: HashMap<SymbolId, Option<Type>>,
 }
 
+/// The declarations a type names.
+fn type_symbols(ty: &Type, used: &mut Vec<SymbolId>) {
+    match ty {
+        Type::Named { symbol, args } => {
+            used.push(*symbol);
+            for arg in args.iter() {
+                if let GenericValue::Type(ty) = arg {
+                    type_symbols(ty, used);
+                }
+            }
+        }
+        Type::Function { params, ret } => {
+            for param in params.iter() {
+                type_symbols(param, used);
+            }
+            type_symbols(ret, used);
+        }
+        Type::Projection { base, .. } => type_symbols(base, used),
+        Type::Param(_) | Type::This | Type::Var(_) | Type::Never | Type::Error => {}
+    }
+}
+
 /// What a type written in some place may refer to besides the module's top level.
 #[derive(Debug, Clone)]
 pub struct TypeEnv {
@@ -269,6 +291,17 @@ impl<'r, 'ast> TypeResolver<'r, 'ast> {
                 None
             }
             Lookup::NotFound => {
+                if let Some(module) = self.scopes.hidden_in(env.file, name) {
+                    self.error(
+                        SemanticErrorKind::NotExported {
+                            name: name.to_string(),
+                            module: self.table.symbol(self.table.module(module)).name.to_string(),
+                        },
+                        env.file,
+                        span.clone(),
+                    );
+                    return None;
+                }
                 let mut candidates: Vec<&str> = self.scopes.visible_names(env.file);
                 candidates.extend(env.generics.iter().map(|param| self.table.symbol(*param).name));
                 let suggestion = closest_name(name, candidates.iter().copied());
@@ -709,10 +742,105 @@ impl<'r, 'ast> Resolve<'r, 'ast> {
                 _ => {}
             }
         }
+        self.check_private_in_public();
         (self.signatures, self.errors)
     }
 
-    /// The environment a declaration's signature is written in.
+    // ---- visibility --------------------------------------------------------------
+
+    /// An exported declaration may only name, in its signature, declarations that the
+    /// modules importing it can name too: otherwise they would hold a value of a type
+    /// they cannot write.
+    fn check_private_in_public(&mut self) {
+        let exported: Vec<SymbolId> = self
+            .table
+            .ids()
+            .filter(|id| self.table.symbol(*id).is_exported)
+            .collect();
+        for item in exported {
+            let mut used: Vec<SymbolId> = Vec::new();
+            self.signature_symbols(item, &mut used);
+            let symbol = self.table.symbol(item);
+            for member in &symbol.members {
+                self.signature_symbols(*member, &mut used);
+            }
+            let mut reported: HashSet<SymbolId> = HashSet::new();
+            for named in used {
+                let target = self.table.symbol(named);
+                let is_top_level = target
+                    .parent
+                    .is_some_and(|parent| self.table.symbol(parent).kind == SymbolKind::Module);
+                if is_top_level
+                    && target.file == symbol.file
+                    && !target.is_exported
+                    && named != item
+                    && reported.insert(named)
+                {
+                    self.errors.push(
+                        SemanticError::new(
+                            SemanticErrorKind::PrivateInPublic {
+                                name: target.name.to_string(),
+                                item: symbol.name.to_string(),
+                            },
+                            symbol.file,
+                            symbol.span.clone(),
+                        )
+                        .with_label(target.file, target.span.clone(), "ui.declared_here"),
+                    );
+                }
+            }
+        }
+    }
+
+    /// The declarations the signature of `id` names.
+    fn signature_symbols(&self, id: SymbolId, used: &mut Vec<SymbolId>) {
+        let signatures = &self.signatures;
+        let mut types: Vec<&Type> = Vec::new();
+        let mut interfaces: Vec<&InterfaceRef> = Vec::new();
+        if let Some(function) = signatures.functions.get(&id) {
+            types.extend(function.params.iter().map(|param| &param.ty));
+            types.push(&function.ret);
+            for predicate in &function.predicates {
+                types.push(&predicate.target);
+                interfaces.push(&predicate.bound);
+            }
+        }
+        if let Some(signature) = signatures.types.get(&id) {
+            interfaces.extend(signature.bounds.iter());
+            for predicate in &signature.predicates {
+                types.push(&predicate.target);
+                interfaces.push(&predicate.bound);
+            }
+        }
+        if let Some(ty) = signatures.fields.get(&id) {
+            types.push(ty);
+        }
+        if let Some(payload) = signatures.variants.get(&id) {
+            types.extend(payload.iter());
+        }
+        if let Some(ty) = signatures.aliases.get(&id) {
+            types.push(ty);
+        }
+        if let Some(associated) = signatures.associated.get(&id) {
+            interfaces.extend(associated.bounds.iter());
+            types.extend(associated.value.iter());
+        }
+        if let Some(Some(ty)) = signatures.consts.get(&id) {
+            types.push(ty);
+        }
+        for interface in interfaces {
+            used.push(interface.symbol);
+            for arg in interface.args.iter() {
+                if let GenericValue::Type(ty) = arg {
+                    type_symbols(ty, used);
+                }
+            }
+        }
+        for ty in types {
+            type_symbols(ty, used);
+        }
+    }
+
     pub fn env_for(&self, symbol: SymbolId) -> TypeEnv {
         env_for(self.table, &self.signatures, self.lang, symbol)
     }

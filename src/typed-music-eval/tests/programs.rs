@@ -355,3 +355,29 @@ function main() {
     // 90 quarter notes a minute: a whole note lasts 8/3 seconds
     assert!((score.duration_seconds() - 2.5 * 240.0 / 90.0).abs() < 1e-9);
 }
+
+#[test]
+fn maps() {
+    let printed = output(
+        r#"
+const NAMES: Map<string, string> = ["ja": "王道進行", "en": "Royal road"]
+
+function main() {
+    var counts: Map<string, int> = [:]
+    counts.insert("C", 1)
+    counts.insert("G", 2)
+    counts.insert("C", 3)
+    print(counts.len().to_string())
+    print(counts.get("C").unwrap().to_string())
+    print(counts.get("F").is_none().to_string())
+    print(counts.remove("G").unwrap().to_string())
+    print(counts.contains_key("G").to_string())
+    print(NAMES.get("ja").unwrap_or("?"))
+    print(NAMES.keys().len().to_string())
+    let same = ["a": 1, "b": 2] == ["b": 2, "a": 1]
+    print(same.to_string())
+}
+"#,
+    );
+    assert_eq!(printed, ["2", "3", "true", "2", "false", "王道進行", "2", "true"]);
+}

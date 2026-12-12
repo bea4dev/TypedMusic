@@ -1,6 +1,7 @@
 //! Requests, notifications, and the events of the checking workers.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::rc::Rc;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -21,13 +22,14 @@ use serde_json::Value;
 use typed_music_diagnostics::{Catalog, Message as Text, language_from_locale};
 use typed_music_eval::Score;
 use typed_music_ide::{
-    CompletionKind, HighlightKind, HintKind, HintOptions, Ide, LensKind, LineColumn, LineIndex, OutlineKind,
+    CompletionKind, PatternLibrary, HighlightKind, HintKind, HintOptions, Ide, LensKind, LineColumn, LineIndex, OutlineKind,
     RenameError, TOKEN_MODIFIERS, TOKEN_TYPES, Target, completion_source,
 };
 use typed_music_render::player::Player;
 use typed_music_render::{FileFonts, RenderOptions, Renderer};
 use typed_music_package::Project;
-use typed_music_semantics::{FileId, analyze};
+use typed_music_semantics::program::STD_MODULES;
+use typed_music_semantics::{FileId, SourceLoader, analyze};
 use typed_music_session::{Command as WorkerCommand, DiagnosticReport, Event, Report, SeverityReport, Session, Worker};
 
 use crate::playback::{self, SourceText};
@@ -103,6 +105,9 @@ struct Server {
     playbacks: u64,
     /// What the run in progress printed.
     printed: Vec<String>,
+    /// The progressions completion offers, by root, with the package directories they
+    /// were read from: a fetch changes those.
+    patterns: HashMap<PathBuf, (Vec<PathBuf>, Rc<PatternLibrary>)>,
 }
 
 pub fn serve(connection: Connection) -> Result<(), Error> {
@@ -166,6 +171,7 @@ pub fn serve(connection: Connection) -> Result<(), Error> {
         playing: None,
         playbacks: 0,
         printed: Vec::new(),
+        patterns: HashMap::new(),
     };
     server.run()
 }
@@ -810,11 +816,60 @@ impl Server {
         patched: Option<&str>,
         f: impl FnOnce(&Ide, &Built, &Document) -> T,
     ) -> Option<T> {
+        self.with_ide_and(uri, patched, None, f)
+    }
+
+    /// [`Server::with_ide`], with the progressions to offer in chord bodies.
+    fn with_ide_and<T>(
+        &self,
+        uri: &Uri,
+        patched: Option<&str>,
+        patterns: Option<&PatternLibrary>,
+        f: impl FnOnce(&Ide, &Built, &Document) -> T,
+    ) -> Option<T> {
         let document = self.workspace.documents.get(uri.as_str())?;
         let built = self.workspace.build(&document.path, patched)?;
         let analysis = analyze(&built.program);
-        let ide = Ide::new(&analysis, &self.language);
+        let mut ide = Ide::new(&analysis, &self.language);
+        if let Some(patterns) = patterns {
+            ide = ide.with_patterns(patterns);
+        }
         Some(f(&ide, &built, document))
+    }
+
+    /// The progressions of std and of the packages a root depends on, read again when the
+    /// packages change.
+    fn pattern_library(&mut self, root: &Path) -> Rc<PatternLibrary> {
+        let project = self.workspace.project(root);
+        let mut dirs = project.package_dirs();
+        dirs.sort();
+        if let Some((read, library)) = self.patterns.get(root)
+            && *read == dirs
+        {
+            return library.clone();
+        }
+        let mut loader = project.loader();
+        let mut modules: Vec<(String, String)> = STD_MODULES
+            .iter()
+            .map(|(name, source)| {
+                let source = loader.std_module(name).map(|(source, _)| source).unwrap_or_else(|| source.to_string());
+                (name.to_string(), source)
+            })
+            .collect();
+        for dir in &dirs {
+            for path in tm_files(dir) {
+                let Some(module) = project.module_of(&path) else { continue };
+                if module.starts_with("std/") {
+                    continue;
+                }
+                if let Ok(source) = std::fs::read_to_string(&path) {
+                    modules.push((module, source));
+                }
+            }
+        }
+        let library = Rc::new(PatternLibrary::read(&modules, STD_MODULES));
+        self.patterns.insert(root.to_path_buf(), (dirs, library.clone()));
+        library
     }
 
     fn location(&self, built: &Built, file: FileId, span: std::ops::Range<usize>) -> Option<Location> {
@@ -1066,8 +1121,11 @@ impl Server {
         let uri = position.text_document.uri;
         let Some(document) = self.workspace.documents.get(uri.as_str()) else { return Ok(None) };
         let at = offset(document, position.position);
+        let candidates = self.placeholder_candidates(uri.as_str(), at);
         let patched = completion_source(&document.text, at);
-        Ok(self.with_ide(&uri, patched.as_deref(), |ide, built, document| {
+        let root = self.workspace.root_of(&document.path);
+        let library = self.pattern_library(&root);
+        let response = self.with_ide_and(&uri, patched.as_deref(), Some(&library), |ide, built, document| {
             let items = ide
                 .completions(built.file, at)
                 .into_iter()
@@ -1076,6 +1134,12 @@ impl Server {
                     label: item.label.clone(),
                     kind: Some(completion_kind(item.kind)),
                     detail: (!item.detail.is_empty()).then_some(item.detail),
+                    documentation: (!item.documentation.is_empty()).then(|| {
+                        Documentation::MarkupContent(MarkupContent {
+                            kind: MarkupKind::Markdown,
+                            value: item.documentation.clone(),
+                        })
+                    }),
                     sort_text: Some(format!("{rank:05}")),
                     filter_text: Some(item.label),
                     text_edit: Some(CompletionTextEdit::Edit(TextEdit {
@@ -1086,7 +1150,65 @@ impl Server {
                 })
                 .collect();
             CompletionResponse::Array(items)
-        }))
+        });
+        // at a `?`: what the theories ranked, best first, ahead of everything else
+        Ok(match (response, candidates.is_empty()) {
+            (response, true) => response,
+            (Some(CompletionResponse::Array(rest)), false) => Some(CompletionResponse::Array(
+                candidates.into_iter().chain(rest).collect(),
+            )),
+            (_, false) => Some(CompletionResponse::Array(candidates)),
+        })
+    }
+
+    /// The candidates the last check found for the `?` at `at`, with their points as the
+    /// detail and the reasons as the documentation.
+    fn placeholder_candidates(&self, uri: &str, at: usize) -> Vec<CompletionItem> {
+        let Some(document) = self.workspace.documents.get(uri) else { return Vec::new() };
+        let Some(reports) = self.published.get(uri) else { return Vec::new() };
+        let Some(report) = reports.iter().find(|report| {
+            let span = report.location.start..report.location.end;
+            matches!(report.code.as_str(), "evaluation.chord_placeholder" | "evaluation.note_placeholder")
+                && span.start <= at
+                && at <= span.end
+                // the text may have moved since the check
+                && document.text.get(span.clone()) == Some("?")
+        }) else {
+            return Vec::new();
+        };
+        let span = report.location.start..report.location.end;
+        report
+            .fixes
+            .iter()
+            .enumerate()
+            .filter_map(|(rank, fix)| {
+                let text = fix.edits.first()?.text.clone();
+                let reasons: Vec<String> = fix
+                    .reasons
+                    .iter()
+                    .map(|reason| format!("- **{}** {} _({})_", reason.points_text, reason.message, reason.theory))
+                    .collect();
+                Some(CompletionItem {
+                    label: text.clone(),
+                    kind: Some(CompletionItemKind::VALUE),
+                    detail: fix.score.map(|_| fix.message.clone()),
+                    documentation: (!reasons.is_empty()).then(|| {
+                        Documentation::MarkupContent(MarkupContent {
+                            kind: MarkupKind::Markdown,
+                            value: reasons.join("\n"),
+                        })
+                    }),
+                    sort_text: Some(format!("!{rank:05}")),
+                    filter_text: Some(format!("?{text}")),
+                    preselect: Some(rank == 0),
+                    text_edit: Some(CompletionTextEdit::Edit(TextEdit {
+                        range: range(document, span.clone()),
+                        new_text: text,
+                    })),
+                    ..CompletionItem::default()
+                })
+            })
+            .collect()
     }
 
     fn signature_help(&mut self, params: SignatureHelpParams) -> Result<Option<SignatureHelp>, String> {
@@ -1284,6 +1406,22 @@ impl Server {
 // ---- conversions --------------------------------------------------------------------
 
 /// The spans of the package paths (`"@jazz/ii-v"`) in the import lines of a text.
+/// The `.tm` files under a directory, at any depth.
+fn tm_files(dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let Ok(entries) = std::fs::read_dir(dir) else { return found };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => found.extend(tm_files(&path)),
+            Ok(kind) if kind.is_file() && path.extension().is_some_and(|extension| extension == "tm") => found.push(path),
+            _ => {}
+        }
+    }
+    found.sort();
+    found
+}
+
 fn package_imports(text: &str) -> Vec<std::ops::Range<usize>> {
     let mut spans = Vec::new();
     let mut line_start = 0;
@@ -1381,5 +1519,6 @@ fn completion_kind(kind: CompletionKind) -> CompletionItemKind {
         CompletionKind::Keyword => CompletionItemKind::KEYWORD,
         CompletionKind::Module => CompletionItemKind::MODULE,
         CompletionKind::Music => CompletionItemKind::VALUE,
+        CompletionKind::Progression => CompletionItemKind::SNIPPET,
     }
 }

@@ -6,7 +6,7 @@
 
 use std::ops::Range;
 
-use typed_music_diagnostics::{Diagnostic, Fix, Message, Phase, Severity};
+use typed_music_diagnostics::{Diagnostic, Fix, Localized, Message, Phase, Severity};
 use typed_music_semantics::FileId;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -41,7 +41,7 @@ pub enum EvalErrorKind {
     NotePlaceholder { candidates: Vec<String> },
 
     // ---- theories -----------------------------------------------------------
-    TheoryViolation { theory: String, message: String, severity: Severity },
+    TheoryViolation { theory: String, message: Localized, severity: Severity },
     /// A theory itself failed while checking; the failure is a separate diagnostic.
     TheoryFailed { theory: String },
 
@@ -98,7 +98,7 @@ impl EvalErrorKind {
             UnknownChordQuality { body, .. } => message.arg("body", body),
             InvalidTension { text } => message.arg("text", text),
             TheoryViolation { theory, message: text, .. } => {
-                message.arg("theory", theory).arg("message", text)
+                message.arg("theory", theory).localized("message", text)
             }
             TheoryFailed { theory } => message.arg("theory", theory),
             NotPlayable { name } => message.arg("name", name),
@@ -139,6 +139,14 @@ impl EvalErrorKind {
     pub fn is_silent(&self) -> bool {
         matches!(self, EvalErrorKind::Cancelled | EvalErrorKind::AlreadyReported)
     }
+}
+
+/// The program's own words in a reason, which is always a `ui.text` message.
+fn reason_text(message: &Message) -> Localized {
+    message
+        .argument("text")
+        .map(Localized::from_argument)
+        .unwrap_or_default()
 }
 
 /// One call on the way to an error: where it was called from.
@@ -201,8 +209,30 @@ impl EvalError {
         for (file, span, message) in &self.labels {
             diagnostic = diagnostic.pointing_at(file.0, span.clone(), message.clone());
         }
-        if let Some(hint) = self.kind.hint() {
+        // with points, the list below says it all
+        let scored = self.fixes.iter().any(|fix| fix.score.is_some());
+        if let Some(hint) = self.kind.hint()
+            && !(scored && hint.key == "evaluation.hint_candidates")
+        {
             diagnostic = diagnostic.with_hint(hint);
+        }
+        // the candidates' points and why: one line each, then a line per reason
+        for (rank, fix) in self.fixes.iter().enumerate() {
+            let (Some(score), Some(edit)) = (fix.score, fix.edits.first()) else { continue };
+            diagnostic = diagnostic.with_hint(
+                Message::key("evaluation.hint_candidate")
+                    .arg("rank", rank + 1)
+                    .arg("text", &edit.text)
+                    .arg("points", score),
+            );
+            for reason in &fix.reasons {
+                diagnostic = diagnostic.with_hint(
+                    Message::key("evaluation.hint_reason")
+                        .arg("points", reason.points)
+                        .arg("theory", &reason.theory)
+                        .localized("message", &reason_text(&reason.message)),
+                );
+            }
         }
         for fix in &self.fixes {
             diagnostic = diagnostic.with_fix(fix.clone());

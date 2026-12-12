@@ -8,12 +8,14 @@
 //! A `?` has no sound, so it is an error. Its candidates come from every theory's
 //! `suggest`, or, when none suggests anything, from the key (or the chords used
 //! elsewhere). A candidate any theory rejects with an error is dropped -- at the `?` and
-//! at the chord after it -- and the rest are ranked by the sum of the theories' `score`,
-//! less a little for each warning. Each candidate is a fix: the text that replaces `?`.
+//! at the chord after it -- and the rest are ranked by their points: the sum of the
+//! `Reason`s every theory's `score` gives, less [`WARNING_POINTS`] for each warning. Each
+//! candidate is a fix -- the text that replaces `?` -- carrying its points and reasons,
+//! so an editor can show why one candidate comes before another.
 
 use std::ops::Range;
 
-use typed_music_diagnostics::{Fix, Message, Severity};
+use typed_music_diagnostics::{Fix, Localized, Message, Points, Reason, Severity};
 use typed_music_parser::ast::{Binding, BindingAnnotation, Theory};
 use typed_music_semantics::types::Substitution;
 use typed_music_semantics::{FileId, ResolvedTheory, SymbolId};
@@ -39,11 +41,14 @@ struct Methods {
     suggest: SymbolId,
 }
 
-/// A candidate for a `?`, with how well it did.
-struct Candidate<'ast> {
+/// What a warning costs a candidate.
+pub const WARNING_POINTS: f64 = 0.5;
+
+/// A candidate for a `?`, with how well it did and why.
+struct Candidate {
     text: String,
-    value: Value<'ast>,
     score: f64,
+    reasons: Vec<Reason>,
 }
 
 impl<'a, 'ast> Interp<'a, 'ast> {
@@ -178,7 +183,7 @@ impl<'a, 'ast> Interp<'a, 'ast> {
     }
 
     /// `[Violation]` as `(message, severity)` pairs.
-    fn violations(&self, value: &Value<'ast>) -> Vec<(String, Severity)> {
+    fn violations(&self, value: &Value<'ast>) -> Vec<(Localized, Severity)> {
         let warning = self.a.table.member(self.std.severity, "Warning");
         value
             .as_array()
@@ -187,9 +192,8 @@ impl<'a, 'ast> Interp<'a, 'ast> {
             .map(|violation| {
                 let message = self
                     .field(violation, "message")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string();
+                    .and_then(|message| self.localized(message))
+                    .unwrap_or_default();
                 let severity = match self.field(violation, "severity") {
                     Some(Value::Enum(severity)) if Some(severity.variant) == warning => Severity::Warning,
                     _ => Severity::Error,
@@ -202,7 +206,7 @@ impl<'a, 'ast> Interp<'a, 'ast> {
     fn report_violations(
         &self,
         theory: &Made<'ast>,
-        found: Vec<(String, Severity)>,
+        found: Vec<(Localized, Severity)>,
         at: &Option<Source>,
         file: FileId,
         errors: &mut Vec<EvalError>,
@@ -307,7 +311,7 @@ impl<'a, 'ast> Interp<'a, 'ast> {
         theories: &mut [Made<'ast>],
         methods: &Methods,
         errors: &mut Vec<EvalError>,
-    ) -> R<'ast, Vec<Candidate<'ast>>> {
+    ) -> R<'ast, Vec<Candidate>> {
         let file = chords.source.as_ref().map(|source| source.file).unwrap_or(FileId(0));
         let context = self.chord_context(chords, events, index)?;
 
@@ -337,7 +341,7 @@ impl<'a, 'ast> Interp<'a, 'ast> {
             let mut trial = events.to_vec();
             trial[index] = event.clone();
 
-            let Some(score) = self.judge(theories, methods, file, &trial, index, errors, |interp, trial, at| {
+            let Some((score, reasons)) = self.judge(theories, methods, file, &trial, index, errors, |interp, trial, at| {
                 interp.chord_context(chords, trial, at)
             })?
             else {
@@ -354,19 +358,16 @@ impl<'a, 'ast> Interp<'a, 'ast> {
                 _ => true,
             };
             if next_ok {
-                ranked.push(Candidate {
-                    text,
-                    value: chord,
-                    score,
-                });
+                ranked.push(Candidate { text, score, reasons });
             }
         }
         ranked.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
         Ok(ranked)
     }
 
-    /// Whether every theory accepts `events[at]` (no errors), and if so its total score,
-    /// less a little for each warning.
+    /// Whether every theory accepts `events[at]` (no errors), and if so its points and
+    /// the reasons for them: what each theory's `score` says, and a deduction for each
+    /// warning.
     #[allow(clippy::too_many_arguments)]
     fn judge(
         &mut self,
@@ -377,25 +378,50 @@ impl<'a, 'ast> Interp<'a, 'ast> {
         at: usize,
         errors: &mut Vec<EvalError>,
         context: impl Fn(&mut Self, &[Value<'ast>], usize) -> R<'ast, Value<'ast>>,
-    ) -> R<'ast, Option<f64>> {
+    ) -> R<'ast, Option<(f64, Vec<Reason>)>> {
         let context = context(self, events, at)?;
         let mut total = 0.0;
+        let mut reasons = Vec::new();
         for theory in theories.iter_mut() {
             let args = vec![context.clone(), events[at].clone()];
             if let Some(result) = self.ask(theory, methods.check, args, file, errors)? {
-                for (_, severity) in self.violations(&result) {
+                for (message, severity) in self.violations(&result) {
                     match severity {
                         Severity::Error => return Ok(None),
-                        Severity::Warning => total -= 0.5,
+                        Severity::Warning => {
+                            total -= WARNING_POINTS;
+                            reasons.push(Reason {
+                                points: Points::from_f64(-WARNING_POINTS),
+                                theory: theory.name.clone(),
+                                message: Message::text(&message),
+                            });
+                        }
                     }
                 }
             }
             let args = vec![context.clone(), events[at].clone()];
-            if let Some(score) = self.ask(theory, methods.score, args, file, errors)? {
-                total += score.as_real().unwrap_or(0.0);
+            if let Some(given) = self.ask(theory, methods.score, args, file, errors)? {
+                for reason in given.as_array().unwrap_or(&[]) {
+                    let points = self.field(reason, "points").and_then(Value::as_real).unwrap_or(0.0);
+                    if !points.is_finite() {
+                        continue;
+                    }
+                    let message = self
+                        .field(reason, "message")
+                        .and_then(|message| self.localized(message))
+                        .unwrap_or_default();
+                    total += points;
+                    reasons.push(Reason {
+                        points: Points::from_f64(points),
+                        theory: theory.name.clone(),
+                        message: Message::text(&message),
+                    });
+                }
             }
         }
-        Ok(Some(total))
+        // the biggest reasons first
+        reasons.sort_by_key(|reason| std::cmp::Reverse(reason.points.0.abs()));
+        Ok(Some((total, reasons)))
     }
 
     /// Chords to try when no theory suggests any: the triads and then the seventh chords
@@ -563,7 +589,7 @@ impl<'a, 'ast> Interp<'a, 'ast> {
         theories: &mut [Made<'ast>],
         methods: &Methods,
         errors: &mut Vec<EvalError>,
-    ) -> R<'ast, Vec<Candidate<'ast>>> {
+    ) -> R<'ast, Vec<Candidate>> {
         let file = phrase.source.as_ref().map(|source| source.file).unwrap_or(FileId(0));
         let event = &phrase.events[index];
         let context = self.phrase_context(phrase, events, index, event.start)?;
@@ -597,7 +623,7 @@ impl<'a, 'ast> Interp<'a, 'ast> {
             let mut trial = events.to_vec();
             trial[index] = self.note_event_value(&data)?;
             let start = event.start;
-            let Some(score) = self.judge(theories, methods, file, &trial, index, errors, |interp, trial, at| {
+            let Some((score, reasons)) = self.judge(theories, methods, file, &trial, index, errors, |interp, trial, at| {
                 interp.phrase_context(phrase, trial, at, start)
             })?
             else {
@@ -617,8 +643,8 @@ impl<'a, 'ast> Interp<'a, 'ast> {
             if next_ok {
                 ranked.push(Candidate {
                     text: note.name(),
-                    value: Value::Note(note),
                     score,
+                    reasons,
                 });
             }
         }
@@ -686,14 +712,29 @@ fn chord_at<'v, 'ast>(chords: &'v ChordsValue<'ast>, position: typed_music_seman
 
 fn placeholder_error(kind: EvalErrorKind, placeholder: &Source, ranked: &[Candidate]) -> EvalError {
     let mut error = EvalError::new(kind, placeholder.file, placeholder.span.clone());
+    // points mean something only when some theory gave reasons for them
+    let scored = ranked.iter().any(|candidate| !candidate.reasons.is_empty());
     for candidate in ranked {
-        let _ = &candidate.value;
-        error.fixes.push(Fix::replace(
-            Message::key("evaluation.fix_replace_placeholder").arg("text", &candidate.text),
-            placeholder.file.0,
-            placeholder.span.clone(),
-            candidate.text.clone(),
-        ));
+        let score = Points::from_f64(candidate.score);
+        let fix = if scored {
+            Fix::replace(
+                Message::key("evaluation.fix_replace_placeholder_scored")
+                    .arg("text", &candidate.text)
+                    .arg("points", score),
+                placeholder.file.0,
+                placeholder.span.clone(),
+                candidate.text.clone(),
+            )
+            .scored(score, candidate.reasons.clone())
+        } else {
+            Fix::replace(
+                Message::key("evaluation.fix_replace_placeholder").arg("text", &candidate.text),
+                placeholder.file.0,
+                placeholder.span.clone(),
+                candidate.text.clone(),
+            )
+        };
+        error.fixes.push(fix);
     }
     error
 }

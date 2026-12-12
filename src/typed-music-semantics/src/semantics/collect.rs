@@ -60,6 +60,7 @@ impl<'ast> Collector<'ast> {
             syntax: SyntaxRef::Module(source),
             is_const: false,
             is_intrinsic: false,
+            is_exported: false,
             members: Vec::new(),
             generics: Vec::new(),
         });
@@ -172,6 +173,12 @@ impl<'ast> Collector<'ast> {
                     }
                 }
             }
+        }
+
+        let items = self.table.symbol(module).members.clone();
+        for item in items {
+            let exported = self.table.symbol(item).syntax.export_keyword().is_some();
+            self.table.symbol_mut(item).is_exported = exported;
         }
     }
 
@@ -308,6 +315,7 @@ impl<'ast> Collector<'ast> {
             syntax,
             is_const,
             is_intrinsic: false,
+            is_exported: false,
             members: Vec::new(),
             generics: Vec::new(),
         })
@@ -401,6 +409,14 @@ pub(crate) fn for_each_block<'ast>(
         Expression::Array(array) => {
             for element in array.elements {
                 sub(element, f);
+            }
+        }
+        Expression::Map(map) => {
+            for entry in map.entries {
+                sub(&entry.key, f);
+                if let Ok(value) = &entry.value {
+                    sub(value, f);
+                }
             }
         }
         Expression::New(new) => {

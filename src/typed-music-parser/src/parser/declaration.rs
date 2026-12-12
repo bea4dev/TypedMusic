@@ -1,6 +1,8 @@
 //! Declarations: imports, bindings, functions, types, interfaces, enums, and the
 //! generic parameters and `where` clauses they share.
 
+use std::ops::Range;
+
 use allocator_api2::vec::Vec;
 use bumpalo::Bump;
 
@@ -33,32 +35,65 @@ use crate::{
 // top level
 // ============================================================================
 
-/// `top_item ::= import_decl | item | const_binding`
+/// `top_item ::= import_decl | exportable | "export" exportable`
 pub(crate) fn parse_top_item<'input, 'allocator>(
     lexer: &mut Lexer<'input>,
     errors: &mut Errors,
     allocator: &'allocator Bump,
 ) -> Option<TopItem<'input, 'allocator>> {
     let anchor = lexer.cast_anchor();
+    let export_keyword = lexer.eat(TokenKind::Export);
+    let item = parse_exportable(lexer, errors, allocator, anchor, export_keyword.clone());
+    if item.is_none() && export_keyword.is_some() {
+        lexer.back_to_anchor(anchor);
+    }
+    item
+}
 
+/// `exportable ::= item | const_binding` (or an import, after a stray `export`), with
+/// `anchor` where the item began, its `export` included.
+fn parse_exportable<'input, 'allocator>(
+    lexer: &mut Lexer<'input>,
+    errors: &mut Errors,
+    allocator: &'allocator Bump,
+    anchor: Anchor,
+    export_keyword: Option<Range<usize>>,
+) -> Option<TopItem<'input, 'allocator>> {
     match lexer.kind() {
-        TokenKind::Import => Some(TopItem::Import(parse_import(lexer, errors, allocator))),
-        TokenKind::Const if starts_binding(lexer) => {
-            Some(TopItem::Binding(parse_binding(lexer, errors, allocator)))
+        TokenKind::Import => {
+            if let Some(span) = export_keyword {
+                errors.push(ParseError {
+                    kind: ParseErrorKind::ExportedImport,
+                    span,
+                });
+            }
+            Some(TopItem::Import(parse_import(lexer, errors, allocator)))
         }
+        TokenKind::Const if starts_binding(lexer) => Some(TopItem::Binding(parse_binding(
+            lexer,
+            errors,
+            allocator,
+            export_keyword,
+        ))),
         // `let` / `var` are statements, but parsing them anyway keeps the rest of the line
         // from turning into noise.
         TokenKind::Let | TokenKind::Var => {
             errors.push(error_here(lexer, ParseErrorKind::InvalidTopLevelItem));
-            Some(TopItem::Binding(parse_binding(lexer, errors, allocator)))
+            Some(TopItem::Binding(parse_binding(
+                lexer,
+                errors,
+                allocator,
+                export_keyword,
+            )))
         }
         TokenKind::Static => {
             errors.push(error_here(lexer, ParseErrorKind::InvalidStaticModifier));
             lexer.next();
-            parse_top_item(lexer, errors, allocator)
+            parse_exportable(lexer, errors, allocator, anchor, export_keyword)
         }
         _ => {
             let modifiers = Modifiers {
+                export_keyword,
                 const_keyword: lexer.eat(TokenKind::Const),
                 static_keyword: None,
             };
@@ -192,10 +227,13 @@ pub(crate) fn starts_binding(lexer: &mut Lexer<'_>) -> bool {
 }
 
 /// `( "const" | "let" | "var" ) [ music_kind ] identifier [ ":" annotation ] "=" [ lf ] expr`
+///
+/// `export_keyword` is the `export` already read in front of it, if any.
 pub(crate) fn parse_binding<'input, 'allocator>(
     lexer: &mut Lexer<'input>,
     errors: &mut Errors,
     allocator: &'allocator Bump,
+    export_keyword: Option<Range<usize>>,
 ) -> &'allocator Binding<'input, 'allocator> {
     let anchor = lexer.cast_anchor();
 
@@ -249,13 +287,18 @@ pub(crate) fn parse_binding<'input, 'allocator>(
         Err(())
     };
 
+    let mut span = anchor.elapsed(lexer);
+    if let Some(export) = &export_keyword {
+        span.start = export.start;
+    }
     allocator.alloc(Binding {
+        export_keyword,
         kind,
         music_kind,
         name,
         annotation,
         value,
-        span: anchor.elapsed(lexer),
+        span,
     })
 }
 
@@ -328,6 +371,7 @@ fn parse_function_modifiers(lexer: &mut Lexer<'_>) -> Modifiers {
     let const_keyword = lexer.eat(TokenKind::Const);
     let static_keyword = lexer.eat(TokenKind::Static);
     Modifiers {
+        export_keyword: None,
         const_keyword,
         static_keyword,
     }

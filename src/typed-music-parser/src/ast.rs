@@ -67,6 +67,18 @@ pub enum TopItem<'input, 'allocator> {
 }
 
 impl TopItem<'_, '_> {
+    /// The `export` in front of the item, if there is one.
+    pub fn export_keyword(&self) -> Option<Range<usize>> {
+        match self {
+            TopItem::Import(_) => None,
+            TopItem::Function(function) => function.modifiers.export_keyword.clone(),
+            TopItem::Type(type_declaration) => type_declaration.modifiers.export_keyword.clone(),
+            TopItem::Interface(interface) => interface.modifiers.export_keyword.clone(),
+            TopItem::Enum(enum_declaration) => enum_declaration.modifiers.export_keyword.clone(),
+            TopItem::Binding(binding) => binding.export_keyword.clone(),
+        }
+    }
+
     pub fn span(&self) -> Range<usize> {
         match self {
             TopItem::Import(import) => import.span.clone(),
@@ -115,9 +127,11 @@ pub struct ImportName<'input> {
 // declarations
 // ============================================================================
 
-/// `const` and `static`, in front of a declaration.
+/// `export`, `const` and `static`, in front of a declaration.
 #[derive(Debug, Clone, Default)]
 pub struct Modifiers {
+    /// Visible to the modules that import this one. Only on a top-level item.
+    pub export_keyword: Option<Range<usize>>,
     /// Evaluated at compile time.
     pub const_keyword: Option<Range<usize>>,
     /// No receiver; called on the type itself.
@@ -146,6 +160,8 @@ pub enum MusicKind {
 /// `const chords MAIN: FunctionalHarmony + new VoiceLeading { max_leap: 5 } = chords ...`
 #[derive(Debug)]
 pub struct Binding<'input, 'allocator> {
+    /// Only on a top-level `const`.
+    pub export_keyword: Option<Range<usize>>,
     pub kind: Spanned<BindingKind>,
     pub music_kind: Option<Spanned<MusicKind>>,
     pub name: Result<Ident<'input>, ()>,
@@ -560,6 +576,8 @@ pub enum Expression<'input, 'allocator> {
     ThisType(Range<usize>),
     Parenthesized(&'allocator ParenthesizedExpression<'input, 'allocator>),
     Array(&'allocator ArrayExpression<'input, 'allocator>),
+    /// `["ja": "...", "de": "..."]` / `[:]`
+    Map(&'allocator MapExpression<'input, 'allocator>),
     New(&'allocator NewExpression<'input, 'allocator>),
     Block(&'allocator Block<'input, 'allocator>),
     If(&'allocator IfExpression<'input, 'allocator>),
@@ -585,6 +603,7 @@ impl Expression<'_, '_> {
             Expression::This(span) | Expression::ThisType(span) => span.clone(),
             Expression::Parenthesized(expression) => expression.span.clone(),
             Expression::Array(expression) => expression.span.clone(),
+            Expression::Map(expression) => expression.span.clone(),
             Expression::New(expression) => expression.span.clone(),
             Expression::Block(block) => block.span.clone(),
             Expression::If(expression) => expression.span.clone(),
@@ -642,6 +661,21 @@ pub struct ParenthesizedExpression<'input, 'allocator> {
 #[derive(Debug)]
 pub struct ArrayExpression<'input, 'allocator> {
     pub elements: &'allocator [Expression<'input, 'allocator>],
+    pub span: Range<usize>,
+}
+
+/// `[key: value, ...]`, or `[:]` for an empty map.
+#[derive(Debug)]
+pub struct MapExpression<'input, 'allocator> {
+    pub entries: &'allocator [MapEntry<'input, 'allocator>],
+    pub span: Range<usize>,
+}
+
+/// `key: value`
+#[derive(Debug)]
+pub struct MapEntry<'input, 'allocator> {
+    pub key: Expression<'input, 'allocator>,
+    pub value: Result<Expression<'input, 'allocator>, ()>,
     pub span: Range<usize>,
 }
 

@@ -8,7 +8,7 @@
 use std::ops::Range;
 
 use typed_music_parser::ast::{
-    ArrayExpression, BinaryExpression, BinaryOperator, ElseBranch, Expression, IfExpression,
+    ArrayExpression, MapExpression, BinaryExpression, BinaryOperator, ElseBranch, Expression, IfExpression,
     IndexExpression, LambdaExpression, MemberExpression, NewExpression, RangeExpression,
     UnaryExpression, UnaryOperator,
 };
@@ -77,6 +77,7 @@ impl<'c, 'a, 'ast> Checker<'c, 'a, 'ast> {
             // these use the expectation to decide their type
             Expression::Literal(literal) => self.check_literal(literal, &expect),
             Expression::Array(array) => self.check_array(array, &expect),
+            Expression::Map(map) => self.check_map(map, &expect),
             Expression::Lambda(lambda) => self.check_lambda(lambda, &expect),
             Expression::Call(call) => self.check_call(call, &expect),
             Expression::Chords(literal) => self.check_chords(literal),
@@ -397,6 +398,17 @@ impl<'c, 'a, 'ast> Checker<'c, 'a, 'ast> {
                 return Operand::Error;
             }
             Lookup::NotFound => {
+                if let Some(module) = self.cx.scopes.hidden_in(self.file, name) {
+                    let module = self.cx.table.symbol(self.cx.table.module(module)).name.to_string();
+                    self.error(
+                        SemanticErrorKind::NotExported {
+                            name: name.to_string(),
+                            module,
+                        },
+                        span.clone(),
+                    );
+                    return Operand::Error;
+                }
                 let mut candidates = self.local_names();
                 candidates.extend(
                     self.cx
@@ -652,6 +664,26 @@ impl<'c, 'a, 'ast> Checker<'c, 'a, 'ast> {
             self.check_expression(value, Expect::Type(element.clone()));
         }
         self.cx.lang.array(element)
+    }
+
+    fn check_map(&mut self, map: &'ast MapExpression<'ast, 'ast>, expect: &Expect) -> Type {
+        let expected = expect
+            .ty()
+            .map(|ty| self.infer.shallow(ty))
+            .and_then(|ty| {
+                self.cx
+                    .lang
+                    .map_types(&ty)
+                    .map(|(key, value)| (key.clone(), value.clone()))
+            });
+        let (key, value) = expected.unwrap_or_else(|| (self.infer.fresh(), self.infer.fresh()));
+        for entry in map.entries {
+            self.check_expression(&entry.key, Expect::Type(key.clone()));
+            if let Ok(entry_value) = &entry.value {
+                self.check_expression(entry_value, Expect::Type(value.clone()));
+            }
+        }
+        self.cx.lang.map(key, value)
     }
 
     pub(super) fn check_new(&mut self, new: &'ast NewExpression<'ast, 'ast>) -> Type {
