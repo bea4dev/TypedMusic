@@ -1,0 +1,16 @@
+#:schema ./.lightnix/schema.json
+# The development shell of this project, entered with `nix develop` or
+# `lnix develop` (`nix-shell`, and direnv: `use flake` or `use nix` in
+# .envrc). `lnix install`, `lnix remove` and `lnix set` edit this file and
+# keep your comments.
+
+# Bash commands run when entering the shell.
+# shellHook = "echo Welcome"
+
+[lightnix]
+# Installed with `lnix install <name>`; `lnix search <words>` finds them.
+packages = ["rustc", "cargo", "rustfmt", "clippy", "rust-analyzer"]
+
+# Environment variables of the shell.
+[env]
+# RUST_LOG = "debug"

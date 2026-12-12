@@ -1,0 +1,8 @@
+[workspace]
+resolver = "2"
+members = [
+  "src/typed-music",
+  "src/typed-music-eval",
+  "src/typed-music-grammar",
+  "src/typed-music-parser",
+]
