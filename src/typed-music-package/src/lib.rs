@@ -5,6 +5,7 @@
 //! requirements, and `std`, which can be pinned like any other. Its modules import a
 //! dependency's modules as `@name/module`.
 //!
+//! - [`agents`]: the `AGENTS.md` and `CLAUDE.md` that tell AI agents how to work here.
 //! - [`commands`]: what `typed-music init`, `add`, `fetch` and `update` do. Only these
 //!   touch the network, and only when asked.
 //! - [`resolve`]: which versions are taken: minimal version selection.
@@ -12,6 +13,7 @@
 //!   the lock and the [cache] alone, with a [`ProjectLoader`] for its modules.
 //! - [`remote`]: the `git` command, and an in-memory stand-in for tests.
 
+pub mod agents;
 pub mod cache;
 pub mod commands;
 pub mod lock;

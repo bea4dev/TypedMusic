@@ -6,7 +6,7 @@
 //! typed-music export song.tm -o song.mid|song.wav [--rate 48000]
 //! typed-music fmt    [--check] [song.tm ...]
 //! typed-music lsp
-//! typed-music init   [dir]
+//! typed-music init   [--agents] [dir]
 //! typed-music add    <git-url> [--name jazz] [--version 1.2] [--path dir]
 //! typed-music fetch
 //! typed-music update [name ...]
@@ -46,7 +46,8 @@ commands:
   lsp      run the language server on standard input and output
 
 project commands (in the directory of typed-music.toml, or below it):
-  init     write a typed-music.toml here (pinning this toolchain and its std)
+  init     write a typed-music.toml here (pinning this toolchain and its std), with an
+           AGENTS.md and a CLAUDE.md for AI agents; `init --agents`: write AGENTS.md again
   add      add a package from a git repository: add <url> [--name n] [--version v] [--path dir]
   fetch    fetch the packages typed-music.toml asks for, and write typed-music.lock
   update   move packages (all, or those named) to their newest compatible versions
@@ -293,11 +294,23 @@ fn project_command(command: &str, args: &[String]) -> ExitCode {
     let cache = || typed_music_package::cache_root().ok_or_else(|| Message::key("package.no_cache"));
 
     let outcome = match command {
-        "init" => match args {
-            [] => commands::init(&here),
-            [dir] if !dir.starts_with('-') => commands::init(Path::new(dir)),
-            _ => return usage("`init` takes at most a directory"),
-        },
+        "init" => {
+            let agents = args.iter().any(|arg| arg == "--agents");
+            let rest: Vec<&String> = args.iter().filter(|arg| *arg != "--agents").collect();
+            let dir = match rest.as_slice() {
+                [] => here.clone(),
+                [dir] if !dir.starts_with('-') => PathBuf::from(dir),
+                [option] => return usage(&format!("unknown option `{option}`")),
+                _ => return usage("`init` takes at most a directory"),
+            };
+            // without a cache the guide points at the repository instead of a local copy
+            let cache = typed_music_package::cache_root();
+            if agents {
+                typed_music_package::agents::write_agent_files(&Project::root_of(&dir), cache.as_deref(), true)
+            } else {
+                commands::init(&dir, cache.as_deref())
+            }
+        }
         "fetch" if !args.is_empty() => return usage("`fetch` takes no arguments"),
         "add" => {
             let mut url = None;

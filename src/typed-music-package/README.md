@@ -20,7 +20,9 @@ import { TWO_FIVE } from "@jazz/progressions"
 ```
 
 ```sh
-typed-music init                         # write typed-music.toml (pins this toolchain's std)
+typed-music init                         # write typed-music.toml (pins this toolchain's std),
+                                         # AGENTS.md and CLAUDE.md (a guide for AI agents)
+typed-music init --agents                # write AGENTS.md again for this toolchain and std
 typed-music add https://github.com/someone/tm-jazz --name jazz   # newest version
 typed-music fetch                        # fetch what the manifest asks for; write the lock
 typed-music update [jazz]                # move to the newest compatible versions

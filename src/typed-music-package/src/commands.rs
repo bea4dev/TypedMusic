@@ -9,6 +9,7 @@ use toml_edit::{DocumentMut, InlineTable, Item, Table, value};
 use typed_music_diagnostics::Message;
 use typed_music_semantics::program::STD_VERSION;
 
+use crate::agents::write_agent_files;
 use crate::cache::{install, package_dir};
 use crate::lock::{Lock, LockedPackage};
 use crate::manifest::{LOCK, MANIFEST, Manifest, STD, Source, is_git_url, is_package_name, template};
@@ -16,8 +17,10 @@ use crate::remote::{Remote, Snapshot};
 use crate::resolve::{is_compiled_in_std, resolve};
 use crate::version::{greatest_matching, parse_requirement};
 
-/// Writes a new `typed-music.toml` in `dir`, pinning the toolchain and the std it has.
-pub fn init(dir: &Path) -> Result<Vec<Message>, Message> {
+/// Writes a new `typed-music.toml` in `dir`, pinning the toolchain and the std it has,
+/// and the guide for AI agents beside it (see [`crate::agents`]); with a `cache`, the
+/// guide points at a copy of std's sources there.
+pub fn init(dir: &Path, cache: Option<&Path>) -> Result<Vec<Message>, Message> {
     let path = dir.join(MANIFEST);
     if path.exists() {
         return Err(Message::key("package.manifest_exists").arg("path", path.display()));
@@ -28,7 +31,9 @@ pub fn init(dir: &Path) -> Result<Vec<Message>, Message> {
         .and_then(|dir| dir.file_name().map(|name| name.to_string_lossy().into_owned()))
         .unwrap_or_else(|| "song".to_string());
     write(&path, &template(&name))?;
-    Ok(vec![Message::key("package.created").arg("path", path.display())])
+    let mut said = vec![Message::key("package.created").arg("path", path.display())];
+    said.extend(write_agent_files(dir, cache, false)?);
+    Ok(said)
 }
 
 /// The manifest of the project at `root`, which must have one.
@@ -315,7 +320,7 @@ mod tests {
 
     fn project() -> (tempfile::TempDir, tempfile::TempDir) {
         let root = tempfile::tempdir().unwrap();
-        init(root.path()).unwrap();
+        init(root.path(), None).unwrap();
         (root, tempfile::tempdir().unwrap())
     }
 
@@ -328,7 +333,7 @@ mod tests {
         let (root, _) = project();
         let text = read(&root.path().join(MANIFEST));
         assert!(text.contains(&format!("std = \"{STD_VERSION}\"")), "{text}");
-        assert_eq!(init(root.path()).unwrap_err().key, "package.manifest_exists");
+        assert_eq!(init(root.path(), None).unwrap_err().key, "package.manifest_exists");
     }
 
     #[test]

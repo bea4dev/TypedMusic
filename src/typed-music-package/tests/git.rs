@@ -84,7 +84,7 @@ fn packages_from_git_are_fetched_and_checked() {
     // the project
     let song = workspace.path().join("song");
     std::fs::create_dir_all(song.join("parts")).unwrap();
-    init(&song).unwrap();
+    init(&song, None).unwrap();
     let mut remote = Git { cache: cache.clone() };
     let mono_url = mono.display().to_string();
     let said = add(&song, &mono_url, Some("jazz"), Some("jazz"), None, &mut remote, &cache).unwrap();
