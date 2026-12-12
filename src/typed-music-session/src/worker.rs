@@ -3,8 +3,9 @@
 //! A UI keeps its own thread free: it sends [`Command`]s and gets [`Event`]s back through
 //! a callback (which can forward them to the UI thread, AntiWebUI's `ui_channel` say) or
 //! a channel. Edits win over checks in progress: a new text or a new check request
-//! cancels the check that is running, and a burst of edits is checked once. A run is
-//! never cancelled by an edit, only by [`Command::Cancel`].
+//! cancels the check that is running, which then runs again on the new text, and a burst
+//! of edits is checked once. Every module asked for is checked, one after another. A run
+//! is never cancelled by an edit, only by [`Command::Cancel`].
 
 use std::cell::RefCell;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -24,6 +25,8 @@ pub enum Command {
     Check { entry: String },
     /// Run a module's `main`.
     Run { entry: String },
+    /// Play one `chords` / `phrase` constant of a module by itself; answered by `Ran`.
+    Preview { entry: String, name: String, tempo: u32 },
     /// Stop whatever is running.
     Cancel,
 }
@@ -94,7 +97,7 @@ impl Worker {
                     Command::SetDocument { .. } | Command::CloseDocument { .. } | Command::Check { .. } => {
                         *kind == Kind::Check
                     }
-                    Command::Run { .. } => false,
+                    Command::Run { .. } | Command::Preview { .. } => false,
                 };
                 if stale {
                     cancel.cancel();
@@ -146,42 +149,72 @@ fn serve(
     };
     let finish = || *running.lock().unwrap_or_else(PoisonError::into_inner) = None;
 
-    while let Ok(first) = receiver.recv() {
+    let mut edits = 0u64;
+    // modules to check, oldest request first; a check cut short by a newer command stays
+    // here and runs again once that command is applied
+    let mut checks: Vec<String> = Vec::new();
+    loop {
+        let first = if checks.is_empty() {
+            match receiver.recv() {
+                Ok(message) => Some(message),
+                Err(_) => return,
+            }
+        } else {
+            receiver.try_recv().ok()
+        };
         // take everything already waiting, so a burst of edits is checked once
-        let mut batch = vec![first];
+        let mut batch: Vec<Message> = first.into_iter().collect();
         while let Ok(more) = receiver.try_recv() {
             batch.push(more);
         }
-        let mut check: Option<String> = None;
         for message in batch {
             let command = match message {
                 Message::Shutdown => return,
                 Message::Command(command) => command,
             };
             match command {
-                Command::SetDocument { module, text } => session.set_document(&module, text),
-                Command::CloseDocument { module } => session.close_document(&module),
-                Command::Check { entry } => check = Some(entry),
-                Command::Cancel => check = None,
+                Command::SetDocument { module, text } => {
+                    edits += 1;
+                    session.set_document(&module, text);
+                }
+                Command::CloseDocument { module } => {
+                    edits += 1;
+                    session.close_document(&module);
+                }
+                Command::Check { entry } => {
+                    checks.retain(|pending| *pending != entry);
+                    checks.push(entry);
+                }
+                Command::Cancel => checks.clear(),
                 Command::Run { entry } => {
                     // a run checks too: a check asked for before it is answered by it
-                    if check.as_deref() == Some(entry.as_str()) {
-                        check = None;
-                    }
+                    checks.retain(|pending| *pending != entry);
                     let cancel = start(Kind::Run);
                     let mut host = Forward { on_event: &on_event };
-                    let report = session.run(&entry, &mut host, Some(cancel));
+                    let mut report = session.run(&entry, &mut host, Some(cancel));
+                    report.edits = edits;
+                    finish();
+                    (on_event.borrow_mut())(Event::Ran(report));
+                }
+                Command::Preview { entry, name, tempo } => {
+                    checks.retain(|pending| *pending != entry);
+                    let cancel = start(Kind::Run);
+                    let mut host = Forward { on_event: &on_event };
+                    let mut report = session.preview(&entry, &name, tempo, &mut host, Some(cancel));
+                    report.edits = edits;
                     finish();
                     (on_event.borrow_mut())(Event::Ran(report));
                 }
             }
         }
-        if let Some(entry) = check {
+        if let Some(entry) = checks.first().cloned() {
             let cancel = start(Kind::Check);
-            let report = session.check(&entry, Some(cancel));
+            let mut report = session.check(&entry, Some(cancel));
+            report.edits = edits;
             finish();
-            // a cancelled check was overtaken by a newer request; say nothing
+            // a cancelled check was overtaken by a newer command: it runs again after it
             if !report.cancelled {
+                checks.remove(0);
                 (on_event.borrow_mut())(Event::Checked(report));
             }
         }

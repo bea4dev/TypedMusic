@@ -1,9 +1,18 @@
 //! Sound, through ALSA, which PipeWire and PulseAudio also take in. It is found at run time, so that
 //! a program that plays a song still starts where there is none.
+//!
+//! `libasound.so.2` is looked for, in order:
+//! 1. at the path in `TYPED_MUSIC_LIBASOUND`, when it is set;
+//! 2. where the dynamic loader looks (`LD_LIBRARY_PATH`, the system's library directories);
+//! 3. on NixOS, which has no system library directory, in the system profile and then in the
+//!    newest `alsa-lib` of the Nix store.
 
 use libloading::Library;
-use std::ffi::{CString, c_char, c_int, c_long, c_uint, c_ulong, c_void};
+use std::ffi::{CStr, CString, c_char, c_int, c_long, c_uint, c_ulong, c_void};
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+
+use crate::player::PlayError;
 
 const SND_PCM_STREAM_PLAYBACK: c_int = 0;
 const SND_PCM_FORMAT_S16_LE: c_int = 2;
@@ -20,6 +29,7 @@ struct Alsa {
     prepare: unsafe extern "C" fn(*mut c_void) -> c_int,
     pause: unsafe extern "C" fn(*mut c_void, c_int) -> c_int,
     close: unsafe extern "C" fn(*mut c_void) -> c_int,
+    strerror: unsafe extern "C" fn(c_int) -> *const c_char,
     _library: Library,
 }
 
@@ -28,7 +38,7 @@ fn alsa() -> Option<&'static Alsa> {
     ALSA.get_or_init(|| {
         // SAFETY: loading ALSA has no effects to care about, and the types below are what it says.
         unsafe {
-            let library = Library::new("libasound.so.2").ok()?;
+            let library = candidates().into_iter().find_map(|path| Library::new(path).ok())?;
             Some(Alsa {
                 open: *library.get(b"snd_pcm_open").ok()?,
                 set_params: *library.get(b"snd_pcm_set_params").ok()?,
@@ -39,11 +49,48 @@ fn alsa() -> Option<&'static Alsa> {
                 prepare: *library.get(b"snd_pcm_prepare").ok()?,
                 pause: *library.get(b"snd_pcm_pause").ok()?,
                 close: *library.get(b"snd_pcm_close").ok()?,
+                strerror: *library.get(b"snd_strerror").ok()?,
                 _library: library,
             })
         }
     })
     .as_ref()
+}
+
+/// Where to try loading `libasound.so.2` from, in order.
+fn candidates() -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(path) = std::env::var_os("TYPED_MUSIC_LIBASOUND") {
+        candidates.push(PathBuf::from(path));
+    }
+    // a bare name: the dynamic loader's own search
+    candidates.push(PathBuf::from("libasound.so.2"));
+    if Path::new("/nix/store").is_dir() {
+        candidates.push(PathBuf::from("/run/current-system/sw/lib/libasound.so.2"));
+        candidates.extend(newest_nix_alsa());
+    }
+    candidates
+}
+
+/// The `libasound.so.2` of the newest `alsa-lib` in the Nix store.
+fn newest_nix_alsa() -> Option<PathBuf> {
+    let mut best: Option<(Vec<u32>, PathBuf)> = None;
+    for entry in std::fs::read_dir("/nix/store").ok()?.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        // `<hash>-alsa-lib-1.2.16.1`, not `-dev`, `-doc` or a plugin package
+        let Some(version) = name.get(33..).and_then(|rest| rest.strip_prefix("alsa-lib-")) else {
+            continue;
+        };
+        let Ok(parts) = version.split('.').map(str::parse::<u32>).collect::<Result<Vec<u32>, _>>() else {
+            continue;
+        };
+        let library = entry.path().join("lib/libasound.so.2");
+        if library.is_file() && best.as_ref().is_none_or(|(newest, _)| parts > *newest) {
+            best = Some((parts, library));
+        }
+    }
+    best.map(|(_, path)| path)
 }
 
 /// Sound going out, as 16 bits in two channels.
@@ -57,18 +104,26 @@ pub struct Output {
 unsafe impl Send for Output {}
 
 impl Output {
-    /// `None` when there is nowhere for sound to go, which is no reason not to show the picture.
-    pub fn open(rate: u32) -> Option<Self> {
-        let device = super::device()?;
-        let alsa = alsa()?;
-        let name = CString::new(device).ok()?;
+    /// Opens an ALSA device (`default`, `null`, `hw:0`...), or says why it cannot.
+    pub fn open_device(rate: u32, device: &str) -> Result<Self, PlayError> {
+        let alsa = alsa().ok_or(PlayError::NoLibrary)?;
+        let failed = |reason: String| PlayError::CannotOpen {
+            device: device.to_string(),
+            reason,
+        };
+        let name = CString::new(device).map_err(|_| failed("the name has a NUL in it".to_string()))?;
+        let reason = |code: c_int| {
+            // SAFETY: ALSA returns a static string for every code.
+            unsafe { CStr::from_ptr((alsa.strerror)(code)) }.to_string_lossy().into_owned()
+        };
         let mut pcm = std::ptr::null_mut();
         // SAFETY: valid strings and pointers.
         unsafe {
-            if (alsa.open)(&mut pcm, name.as_ptr(), SND_PCM_STREAM_PLAYBACK, 0) < 0 {
-                return None;
+            let code = (alsa.open)(&mut pcm, name.as_ptr(), SND_PCM_STREAM_PLAYBACK, 0);
+            if code < 0 {
+                return Err(failed(reason(code)));
             }
-            if (alsa.set_params)(
+            let code = (alsa.set_params)(
                 pcm,
                 SND_PCM_FORMAT_S16_LE,
                 SND_PCM_ACCESS_RW_INTERLEAVED,
@@ -76,13 +131,13 @@ impl Output {
                 rate,
                 1,
                 super::LATENCY.as_micros() as c_uint,
-            ) < 0
-            {
+            );
+            if code < 0 {
                 (alsa.close)(pcm);
-                return None;
+                return Err(failed(reason(code)));
             }
         }
-        Some(Self { alsa, pcm, rate })
+        Ok(Self { alsa, pcm, rate })
     }
 
     /// Hands over pairs of samples, and waits for there to be room. Returns whether that worked.

@@ -90,6 +90,10 @@ pub struct Report {
     pub output: Vec<String>,
     /// The diagnostics as a person reads them, in the report's language.
     pub rendered: String,
+    /// From a [`crate::Worker`]: how many `SetDocument` / `CloseDocument` commands it had
+    /// applied when it made the report. A client that counts what it sent can tell a
+    /// report about the text it has now from one about older text.
+    pub edits: u64,
 }
 
 impl Report {
@@ -128,6 +132,7 @@ impl Report {
             scores: Vec::new(),
             output: Vec::new(),
             rendered,
+            edits: 0,
         }
     }
 }

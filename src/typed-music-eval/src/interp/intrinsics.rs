@@ -375,7 +375,7 @@ impl<'a, 'ast> Interp<'a, 'ast> {
     }
 
     /// `Chords.block`: each chord in close position from its root in `octave`.
-    fn block_voicing(&self, chords: &ChordsValue<'ast>, octave: i64, velocity: u8) -> PhraseValue<'ast> {
+    pub(super) fn block_voicing(&self, chords: &ChordsValue<'ast>, octave: i64, velocity: u8) -> PhraseValue<'ast> {
         let mut events = Vec::with_capacity(chords.events.len());
         for event in &chords.events {
             let mut notes = Vec::new();

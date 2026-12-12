@@ -1,0 +1,11 @@
+[package]
+name = "typed-music-ide"
+version = "0.1.0"
+edition = "2024"
+description = "Editor queries over an analysed TypedMusic program: hover, definitions, completion, highlighting"
+
+[dependencies]
+typed-music-parser = { path = "../typed-music-parser" }
+typed-music-semantics = { path = "../typed-music-semantics" }
+typed-music-diagnostics = { path = "../typed-music-diagnostics" }
+typed-music-eval = { path = "../typed-music-eval" }

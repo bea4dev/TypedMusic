@@ -1,0 +1,8 @@
+[package]
+name = "typed-music-format"
+version = "0.1.0"
+edition = "2024"
+description = "The TypedMusic formatter"
+
+[dependencies]
+typed-music-parser = { path = "../typed-music-parser" }

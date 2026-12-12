@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+typed-music-diagnostics = { path = "../typed-music-diagnostics" }
 typed-music-eval = { path = "../typed-music-eval" }
 typed-music-semantics = { path = "../typed-music-semantics" }
 rustysynth = "1.3"

@@ -4,7 +4,13 @@
 //! typed-music check  song.tm [--format json] [--lang ja]
 //! typed-music run    song.tm [--no-audio] [--format json]
 //! typed-music export song.tm -o song.mid|song.wav [--rate 48000]
+//! typed-music fmt    [--check] [song.tm ...]
+//! typed-music lsp
 //! ```
+//!
+//! `fmt` rewrites the files in place (with `--check`, only says which are not formatted;
+//! with no file, formats standard input to standard output). `lsp` is the language server,
+//! talking LSP over standard input and output.
 //!
 //! The file's directory is the root modules are found from (`import ... from "lib/x"` is
 //! `lib/x.tm` next to it), and SoundFont paths are relative to it too. Diagnostics go to
@@ -29,6 +35,8 @@ commands:
   check    check a program: syntax, types, constants and theories
   run      run its `main` and play what it plays
   export   run its `main` and write what it plays to a .mid or .wav file
+  fmt      format files in place (`--check`: only report); no file: stdin to stdout
+  lsp      run the language server on standard input and output
 
 options:
   --format text|json    how to report (default: text)
@@ -58,6 +66,11 @@ struct Options {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("fmt") => return format_files(&args[1..]),
+        Some("lsp") => return typed_music_lsp::serve_stdio(),
+        _ => {}
+    }
     let options = match parse(&args) {
         Ok(options) => options,
         Err(problem) => {
@@ -167,15 +180,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
     if action == Action::Export && output.is_none() {
         return Err("`export` needs `-o <file.mid|file.wav>`".to_string());
     }
-    let language = language.unwrap_or_else(|| {
-        ["LC_ALL", "LC_MESSAGES", "LANG"]
-            .iter()
-            .filter_map(|name| std::env::var(name).ok())
-            .find(|value| !value.is_empty())
-            .and_then(|locale| language_from_locale(&locale))
-            .unwrap_or("en")
-            .to_string()
-    });
+    let language = language.unwrap_or_else(system_language);
     Ok(Options {
         action,
         file,
@@ -185,6 +190,82 @@ fn parse(args: &[String]) -> Result<Options, String> {
         output,
         rate,
     })
+}
+
+/// The language of messages, from the locale.
+fn system_language() -> String {
+    ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .find(|value| !value.is_empty())
+        .and_then(|locale| language_from_locale(&locale))
+        .unwrap_or("en")
+        .to_string()
+}
+
+/// `typed-music fmt [--check] [file ...]`
+fn format_files(args: &[String]) -> ExitCode {
+    let catalog = Catalog::for_language(&system_language());
+    let say = |message: Message| catalog.render(&message);
+    let check = args.iter().any(|arg| arg == "--check");
+    let files: Vec<&String> = args.iter().filter(|arg| arg.as_str() != "--check").collect();
+    if let Some(unknown) = files.iter().find(|arg| arg.starts_with('-') && arg.as_str() != "-") {
+        eprintln!("typed-music: unknown option `{unknown}`\n");
+        eprint!("{USAGE}");
+        return ExitCode::from(2);
+    }
+
+    if files.is_empty() || files == ["-"] {
+        let mut source = String::new();
+        if let Err(error) = std::io::Read::read_to_string(&mut std::io::stdin(), &mut source) {
+            eprintln!("{}", say(Message::key("cli.cannot_read").arg("path", "-").arg("error", error)));
+            return ExitCode::from(2);
+        }
+        return match typed_music_format::format(&source) {
+            Ok(formatted) if check => ExitCode::from(u8::from(formatted != source)),
+            Ok(formatted) => {
+                print!("{formatted}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("{}", say(Message::key("cli.cannot_format").arg("path", "-").arg("error", error)));
+                ExitCode::from(1)
+            }
+        };
+    }
+
+    let mut status = ExitCode::SUCCESS;
+    for file in files {
+        let source = match std::fs::read_to_string(file) {
+            Ok(source) => source,
+            Err(error) => {
+                eprintln!("{}", say(Message::key("cli.cannot_read").arg("path", file).arg("error", error)));
+                status = ExitCode::from(2);
+                continue;
+            }
+        };
+        let formatted = match typed_music_format::format(&source) {
+            Ok(formatted) => formatted,
+            Err(error) => {
+                eprintln!("{}", say(Message::key("cli.cannot_format").arg("path", file).arg("error", error)));
+                status = ExitCode::from(1);
+                continue;
+            }
+        };
+        if formatted == source {
+            continue;
+        }
+        if check {
+            eprintln!("{}", say(Message::key("cli.not_formatted").arg("path", file)));
+            status = ExitCode::from(1);
+        } else if let Err(error) = std::fs::write(file, formatted) {
+            eprintln!("{}", say(Message::key("cli.cannot_write").arg("path", file).arg("error", error)));
+            status = ExitCode::from(2);
+        } else {
+            eprintln!("{}", say(Message::key("cli.formatted_file").arg("path", file)));
+        }
+    }
+    status
 }
 
 /// What the program prints, as it prints it.
@@ -238,7 +319,8 @@ fn play(score: &Score, root: &Path, rate: u32, say: &dyn Fn(Message) -> String, 
             player.wait();
             Ok(())
         }
-        Err(_) => {
+        Err(error) => {
+            eprintln!("{}", say(error.message()));
             eprintln!("{}", say(Message::key("cli.no_sound_device")));
             Ok(())
         }

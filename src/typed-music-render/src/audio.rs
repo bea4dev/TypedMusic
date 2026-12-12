@@ -26,6 +26,24 @@ pub use wasapi::Output;
 /// How much is in the device at most. Stopping reacts within this.
 const LATENCY: Duration = Duration::from_millis(100);
 
+/// Opens the device for sound at `rate`, or says why it cannot.
+pub fn open(rate: u32) -> Result<Output, crate::player::PlayError> {
+    let Some(device) = device() else {
+        return Err(crate::player::PlayError::Disabled);
+    };
+    #[cfg(not(any(windows, target_vendor = "apple")))]
+    {
+        Output::open_device(rate, &device)
+    }
+    #[cfg(any(windows, target_vendor = "apple"))]
+    {
+        Output::open(rate).ok_or(crate::player::PlayError::CannotOpen {
+            device,
+            reason: "the system gave no sound device".to_string(),
+        })
+    }
+}
+
 /// Where sound goes: what `TYPED_MUSIC_AUDIO_DEVICE` says, or `default`. `None` for
 /// `none`, which is nowhere. Only ALSA knows names of devices; elsewhere, any other name
 /// is the default.

@@ -133,6 +133,23 @@ pub fn check(analysis: &Analysis, options: &EvalOptions) -> Outcome {
 
 /// Checks, then runs `main` in the entry module if nothing is an error.
 pub fn run(analysis: &Analysis, host: &mut dyn Host, options: &EvalOptions) -> Outcome {
+    execute(analysis, host, options, Target::Main, 120)
+}
+
+/// Plays one top-level `chords` or `phrase` constant of the entry module by itself, the
+/// way an editor previews what is under the cursor: a progression in block chords, a
+/// phrase on a sine (over the block chords of its progression, quietly, when it is
+/// `over` one), at `tempo`. Checks first, like [`run`]; errors stop it, warnings do not.
+pub fn preview(analysis: &Analysis, constant: &str, tempo: u32, host: &mut dyn Host, options: &EvalOptions) -> Outcome {
+    execute(analysis, host, options, Target::Constant(constant), tempo)
+}
+
+enum Target<'n> {
+    Main,
+    Constant(&'n str),
+}
+
+fn execute(analysis: &Analysis, host: &mut dyn Host, options: &EvalOptions, target: Target, tempo: u32) -> Outcome {
     let mut outcome = Outcome {
         diagnostics: analysis.diagnostics(),
         ..Outcome::default()
@@ -151,17 +168,23 @@ pub fn run(analysis: &Analysis, host: &mut dyn Host, options: &EvalOptions) -> O
         return outcome;
     }
 
-    match find_main(analysis) {
+    let result = match target {
+        Target::Main => find_main(analysis).map(|main| interp.run_function(main).map(|_| ())),
+        Target::Constant(name) => find_music_constant(analysis, name).map(|constant| {
+            let score = interp.preview(constant, tempo)?;
+            interp.host.play(score);
+            Ok(())
+        }),
+    };
+    match result {
         Err(error) => errors.push(*error),
-        Ok(main) => match interp.run_function(main) {
-            Ok(_) => outcome.ran = true,
-            Err(Flow::Error(error)) => {
-                if !error.kind.is_silent() {
-                    errors.push(*error);
-                }
+        Ok(Ok(())) => outcome.ran = true,
+        Ok(Err(Flow::Error(error))) => {
+            if !error.kind.is_silent() {
+                errors.push(*error);
             }
-            Err(_) => {}
-        },
+        }
+        Ok(Err(_)) => {}
     }
     let cancelled = interp.is_cancelled();
     finish(&mut outcome, errors, cancelled);
@@ -220,6 +243,25 @@ fn check_constants(interp: &mut Interp, options: &EvalOptions) -> Vec<EvalError>
         }
     }
     errors
+}
+
+fn find_music_constant(analysis: &Analysis, name: &str) -> Result<typed_music_semantics::SymbolId, Box<EvalError>> {
+    let not_playable = |file| Box::new(EvalError::new(EvalErrorKind::NotPlayable { name: name.to_string() }, file, 0..0));
+    let entry = analysis.program.entry().ok_or_else(|| not_playable(typed_music_semantics::FileId(0)))?;
+    let module = analysis.table.module(entry);
+    analysis
+        .table
+        .symbol(module)
+        .members
+        .iter()
+        .copied()
+        .find(|member| {
+            let member = analysis.table.symbol(*member);
+            member.kind == SymbolKind::Const
+                && member.name == name
+                && matches!(member.syntax, SyntaxRef::Const(binding) if binding.music_kind.is_some())
+        })
+        .ok_or_else(|| not_playable(entry))
 }
 
 fn find_main(analysis: &Analysis) -> Result<typed_music_semantics::SymbolId, Box<EvalError>> {

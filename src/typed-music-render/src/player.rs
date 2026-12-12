@@ -8,22 +8,44 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::JoinHandle;
 
-use crate::audio::Output;
 use crate::synth::Renderer;
 use crate::wav::to_i16;
 
 /// Frames rendered per write.
 const CHUNK: usize = 1024;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Why nothing can be played.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlayError {
-    /// There is no sound device (or `TYPED_MUSIC_AUDIO_DEVICE` is `none`).
-    NoDevice,
+    /// `TYPED_MUSIC_AUDIO_DEVICE` is `none`.
+    Disabled,
+    /// The system's sound library is not there: ALSA's `libasound.so.2`, on Linux.
+    NoLibrary,
+    /// The device would not open.
+    CannotOpen { device: String, reason: String },
+}
+
+impl PlayError {
+    /// What to tell the person, in a catalog's words.
+    pub fn message(&self) -> typed_music_diagnostics::Message {
+        use typed_music_diagnostics::Message;
+        match self {
+            PlayError::Disabled => Message::key("cli.sound_disabled"),
+            PlayError::NoLibrary => Message::key("cli.no_sound_library"),
+            PlayError::CannotOpen { device, reason } => Message::key("cli.cannot_open_device")
+                .arg("device", device)
+                .arg("reason", reason),
+        }
+    }
 }
 
 impl std::fmt::Display for PlayError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("no sound device to play on")
+        match self {
+            PlayError::Disabled => f.write_str("sound is off (TYPED_MUSIC_AUDIO_DEVICE=none)"),
+            PlayError::NoLibrary => f.write_str("ALSA's libasound.so.2 was not found"),
+            PlayError::CannotOpen { device, reason } => write!(f, "cannot open the sound device `{device}`: {reason}"),
+        }
     }
 }
 
@@ -47,7 +69,7 @@ impl Player {
     /// Starts playing at once.
     pub fn start(mut renderer: Renderer) -> Result<Player, PlayError> {
         let rate = renderer.sample_rate();
-        let mut output = Output::open(rate).ok_or(PlayError::NoDevice)?;
+        let mut output = crate::audio::open(rate)?;
         let shared = Arc::new(Shared {
             stop: AtomicBool::new(false),
             heard: AtomicU64::new(renderer.position()),
@@ -77,8 +99,16 @@ impl Player {
                     if shared.stop.load(Ordering::Relaxed) {
                         output.flush();
                     } else {
-                        // let what was written be heard
-                        while output.delay() > 0.0 && !shared.stop.load(Ordering::Relaxed) {
+                        // Let what was written be heard. The delay is not to be trusted to
+                        // reach zero: PipeWire, once nothing more comes, reports its own
+                        // latency for ever. So wait as long as it said at the end, no longer.
+                        let deadline = std::time::Instant::now()
+                            + std::time::Duration::from_secs_f64(output.delay())
+                            + std::time::Duration::from_millis(50);
+                        while output.delay() > 0.0
+                            && std::time::Instant::now() < deadline
+                            && !shared.stop.load(Ordering::Relaxed)
+                        {
                             std::thread::sleep(std::time::Duration::from_millis(10));
                             let pending = (output.delay() * rate as f64) as u64;
                             shared

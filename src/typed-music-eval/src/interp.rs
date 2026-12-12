@@ -14,6 +14,7 @@ mod literals;
 mod music;
 mod patterns;
 mod play;
+mod preview;
 mod statements;
 
 use std::collections::HashMap;

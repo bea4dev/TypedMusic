@@ -49,6 +49,8 @@ pub enum EvalErrorKind {
     MissingMain,
     MainHasParameters,
     NotPlayedWithErrors,
+    /// A preview asked for something that is not a top-level `chords` / `phrase` constant.
+    NotPlayable { name: String },
 }
 
 impl EvalErrorKind {
@@ -78,6 +80,7 @@ impl EvalErrorKind {
             MissingMain => "evaluation.missing_main",
             MainHasParameters => "evaluation.main_has_parameters",
             NotPlayedWithErrors => "evaluation.not_played_with_errors",
+            NotPlayable { .. } => "evaluation.not_playable",
         }
     }
 
@@ -98,6 +101,7 @@ impl EvalErrorKind {
                 message.arg("theory", theory).arg("message", text)
             }
             TheoryFailed { theory } => message.arg("theory", theory),
+            NotPlayable { name } => message.arg("name", name),
             _ => message,
         }
     }

@@ -13,4 +13,5 @@ packages = ["rustc", "cargo", "rustfmt", "clippy", "rust-analyzer"]
 
 # Environment variables of the shell.
 [env]
+LD_LIBRARY_PATH = "${pkgs.alsa-lib}/lib"
 # RUST_LOG = "debug"

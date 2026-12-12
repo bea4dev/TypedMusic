@@ -124,6 +124,29 @@ impl Session {
     /// Checks `entry`, then runs its `main` if nothing is an error. What it plays and
     /// prints goes to `host` as it happens, and into the report.
     pub fn run(&mut self, entry: &str, host: &mut dyn Host, cancel: Option<CancelToken>) -> Report {
+        self.execute(entry, None, host, cancel)
+    }
+
+    /// Checks `entry`, then plays its `chords` or `phrase` constant `name` by itself, at
+    /// `tempo`: see [`typed_music_eval::preview`].
+    pub fn preview(
+        &mut self,
+        entry: &str,
+        name: &str,
+        tempo: u32,
+        host: &mut dyn Host,
+        cancel: Option<CancelToken>,
+    ) -> Report {
+        self.execute(entry, Some((name, tempo)), host, cancel)
+    }
+
+    fn execute(
+        &mut self,
+        entry: &str,
+        preview: Option<(&str, u32)>,
+        host: &mut dyn Host,
+        cancel: Option<CancelToken>,
+    ) -> Report {
         let options = self.options(cancel);
         let program = self.load(entry);
         let analysis = analyze(&program);
@@ -132,7 +155,10 @@ impl Session {
             scores: Vec::new(),
             output: Vec::new(),
         };
-        let outcome = typed_music_eval::run(&analysis, &mut recorder, &options);
+        let outcome = match preview {
+            None => typed_music_eval::run(&analysis, &mut recorder, &options),
+            Some((name, tempo)) => typed_music_eval::preview(&analysis, name, tempo, &mut recorder, &options),
+        };
         let mut report = Report::build(entry, &program, outcome.diagnostics, &self.language);
         report.cancelled = outcome.cancelled;
         report.ran = outcome.ran;
