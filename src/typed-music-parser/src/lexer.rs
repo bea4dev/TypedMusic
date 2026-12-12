@@ -116,7 +116,7 @@ pub enum TokenKind {
     LessThanEqual,
     /// `>`
     ///
-    /// NOTE: `>=` is intentionally **not** a single token, so that `let x: List<Int>= y`
+    /// NOTE: `>=` is intentionally **not** a single token, so that `let x: List<int>= y`
     /// still closes the generic argument list. The parser re-joins an adjacent `>` `=`
     /// into `>=` via [`Token::is_adjacent_to`].
     GreaterThan,

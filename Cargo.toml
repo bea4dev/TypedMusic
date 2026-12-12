@@ -2,7 +2,9 @@
 resolver = "2"
 members = [
   "src/typed-music",
+  "src/typed-music-diagnostics",
   "src/typed-music-eval",
   "src/typed-music-grammar",
   "src/typed-music-parser",
+  "src/typed-music-semantics",
 ]

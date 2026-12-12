@@ -111,7 +111,7 @@ pub(crate) fn parse_after_line_feeds<'input, T>(
     result
 }
 
-/// `|x: Int, y| x + y` / `|| play(SONG)`, with the cursor at `|` or `||`.
+/// `|x: int, y| x + y` / `|| play(SONG)`, with the cursor at `|` or `||`.
 fn parse_lambda<'input, 'allocator>(
     lexer: &mut Lexer<'input>,
     errors: &mut Errors,

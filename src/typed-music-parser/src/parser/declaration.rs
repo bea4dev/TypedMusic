@@ -860,7 +860,7 @@ fn parse_enum<'input, 'allocator>(
 // generics
 // ============================================================================
 
-/// `<T, U: Theory + Scored, V = Int, const N: Int = 4>`. `None` unless the cursor is at `<`.
+/// `<T, U: Theory + Scored, V = int, const N: int = 4>`. `None` unless the cursor is at `<`.
 fn parse_generic_params<'input, 'allocator>(
     lexer: &mut Lexer<'input>,
     errors: &mut Errors,

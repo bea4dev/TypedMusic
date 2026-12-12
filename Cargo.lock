@@ -194,6 +194,10 @@ name = "typed-music"
 version = "0.1.0"
 
 [[package]]
+name = "typed-music-diagnostics"
+version = "0.1.0"
+
+[[package]]
 name = "typed-music-eval"
 version = "0.1.0"
 
@@ -212,6 +216,14 @@ dependencies = [
  "bumpalo",
  "extension-fn",
  "regex",
+]
+
+[[package]]
+name = "typed-music-semantics"
+version = "0.1.0"
+dependencies = [
+ "typed-music-diagnostics",
+ "typed-music-parser",
 ]
 
 [[package]]

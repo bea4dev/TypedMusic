@@ -1,0 +1,8 @@
+[package]
+name = "typed-music-semantics"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+typed-music-parser = { path = "../typed-music-parser" }
+typed-music-diagnostics = { path = "../typed-music-diagnostics" }

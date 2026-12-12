@@ -14,7 +14,7 @@ import * from "std/theory"
 import { Piano, Strings as Str } from "std/instrument"
 
 // ---- std side ----
-type Interval { degree: Int, semitones: Int }
+type Interval { degree: int, semitones: int }
 const m3 = new Interval { degree: 3, semitones: 3 }
 
 const Dominant7 = new ChordQuality { symbols: ["7"], intervals: [P1, M3, P5, m7] }
@@ -33,7 +33,7 @@ interface Transposable: Clone {
 }
 
 const type FunctionalHarmony: Theory {
-    strictness: Int = 1
+    strictness: int = 1
     const static function init() -> This {
         return new FunctionalHarmony { strictness: 1 }
     }
@@ -52,12 +52,12 @@ const type FunctionalHarmony: Theory {
     }
 }
 
-type Pair<A, B = Int, const N: Int = 4> where A: Clone {
+type Pair<A, B = int, const N: int = 4> where A: Clone {
     first: A,
     second: B,
 }
 
-type Beat = Rational
+type Beat = rational
 
 enum Mode { Major, Minor, Dorian }
 enum Option<T> {
@@ -91,7 +91,7 @@ function map<T, U>(xs: [T], f: function(T) -> U) -> [U] {
     result
 }
 
-function describe(mode: Mode) -> String {
+function describe(mode: Mode) -> string {
     match mode {
         Mode.Major | Mode.Dorian => "bright",
         Mode.Minor => "dark"
@@ -103,13 +103,13 @@ function main() {
     let piano = Instrument.soundfont("assets/piano.sf2", program: 0)
     let doubled = map(
         [1, 2, 3],
-        |x: Int| x * 2,
+        |x: int| x * 2,
     )
     let total = 1 +
         2 * -3 / 4 % 5
     let ok = !(total < 10) || doubled.len() != 3 && count..4 == range
     var count = 0
-    count += parse::<Int>("1")
+    count += parse::<int>("1")
     while count < 4 { count = count + 1 }
     let tracks = [new Track { instrument: piano, phrase: MELODY }]
     play(new Song {
@@ -539,7 +539,7 @@ fn generic_types() {
 
 #[test]
 fn const_generic_arguments() {
-    let ast = parse_ok("const x: Grid<3, { N * 2 }, -1, Int> = 0");
+    let ast = parse_ok("const x: Grid<3, { N * 2 }, -1, int> = 0");
     let TopItem::Binding(binding) = &ast.ast().items[0] else {
         panic!("expected a binding");
     };
@@ -605,7 +605,7 @@ fn greater_equal_is_rejoined() {
     );
 
     // `>=` right after a generic argument list still closes it
-    parse_ok("function main() { let x: List<Int>= y }");
+    parse_ok("function main() { let x: List<int>= y }");
 }
 
 #[test]
@@ -721,7 +721,7 @@ fn music_errors() {
 #[test]
 fn declaration_errors() {
     assert_eq!(
-        error_kinds("function f(x: Int, let this) {}"),
+        error_kinds("function f(x: int, let this) {}"),
         [ParseErrorKind::MisplacedReceiver]
     );
     assert_eq!(

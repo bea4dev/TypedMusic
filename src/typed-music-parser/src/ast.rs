@@ -142,7 +142,7 @@ pub enum MusicKind {
     Phrase,
 }
 
-/// `const KEY = key"Cb major"` / `let x: Int = 1` /
+/// `const KEY = key"Cb major"` / `let x: int = 1` /
 /// `const chords MAIN: FunctionalHarmony + new VoiceLeading { max_leap: 5 } = chords ...`
 #[derive(Debug)]
 pub struct Binding<'input, 'allocator> {
@@ -189,7 +189,7 @@ impl Theory<'_, '_> {
 
 // ---- functions --------------------------------------------------------------
 
-/// `function name<T>(let this, x: Int) -> T where T: Theory { ... }`
+/// `function name<T>(let this, x: int) -> T where T: Theory { ... }`
 #[derive(Debug)]
 pub struct FunctionDeclaration<'input, 'allocator> {
     pub modifiers: Modifiers,
@@ -240,7 +240,7 @@ pub struct Param<'input, 'allocator> {
 
 // ---- types ------------------------------------------------------------------
 
-/// `type Interval { degree: Int, semitones: Int }` / `type Beat = Rational`
+/// `type Interval { degree: int, semitones: int }` / `type Beat = rational`
 #[derive(Debug)]
 pub struct TypeDeclaration<'input, 'allocator> {
     pub modifiers: Modifiers,
@@ -277,7 +277,7 @@ pub enum TypeMember<'input, 'allocator> {
     AssociatedType(&'allocator AssociatedType<'input, 'allocator>),
 }
 
-/// `degree: Int = 1`
+/// `degree: int = 1`
 #[derive(Debug)]
 pub struct FieldDeclaration<'input, 'allocator> {
     pub name: Ident<'input>,
@@ -286,7 +286,7 @@ pub struct FieldDeclaration<'input, 'allocator> {
     pub span: Range<usize>,
 }
 
-/// `type Output: Scored` (in an interface) / `type Output = Int` (in a type)
+/// `type Output: Scored` (in an interface) / `type Output = int` (in a type)
 #[derive(Debug)]
 pub struct AssociatedType<'input, 'allocator> {
     pub type_keyword: Range<usize>,
@@ -342,7 +342,7 @@ pub struct Variant<'input, 'allocator> {
 
 // ---- generics ---------------------------------------------------------------
 
-/// `<T, U: Theory + Scored, V = Int, const N: Int = 4>`
+/// `<T, U: Theory + Scored, V = int, const N: int = 4>`
 #[derive(Debug)]
 pub struct GenericParams<'input, 'allocator> {
     pub params: &'allocator [GenericParam<'input, 'allocator>],
@@ -358,7 +358,7 @@ pub enum GenericParam<'input, 'allocator> {
         default: Option<Result<TypeRef<'input, 'allocator>, ()>>,
         span: Range<usize>,
     },
-    /// `const N: Int = 4`
+    /// `const N: int = 4`
     Const {
         const_keyword: Range<usize>,
         name: Result<Ident<'input>, ()>,
@@ -725,7 +725,7 @@ impl Pattern<'_, '_> {
     }
 }
 
-/// `|x: Int, y| x + y` / `|| play(SONG)`
+/// `|x: int, y| x + y` / `|| play(SONG)`
 #[derive(Debug)]
 pub struct LambdaExpression<'input, 'allocator> {
     pub params: &'allocator [Param<'input, 'allocator>],

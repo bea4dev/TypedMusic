@@ -7,29 +7,26 @@
 //! # Example
 //!
 //! ```text
-//! import * from "std/theory"
+//! import * from "std/interval"
 //!
-//! // ---- std side ----
-//! type Interval { degree: Int, semitones: Int }
-//! const m3 = new Interval { degree: 3, semitones: 3 }
-//!
+//! // ---- std side (std/core, std/chord) ----
+//! const type Interval { degree: int, semitones: int }
 //! const Dominant7 = new ChordQuality { symbols: ["7"], intervals: [P1, M3, P5, m7] }
 //!
-//! const interface Theory {
+//! const interface ChordTheory {
 //!     const static function init() -> This
-//!     const function check(let this, ctx: Context, step: Step) -> [Violation]
-//!     const function score(let this, ctx: Context, step: Step) -> Score
-//!     const function suggest(let this, ctx: Context) -> [Candidate]?
-//! }
-//!
-//! const type FunctionalHarmony: Theory {
-//!     strictness: Int = 1
-//!     const static function init() -> This { return new FunctionalHarmony { strictness: 1 } }
-//!     const function check(let this, ctx: Context, step: Step) -> [Violation] { ... }
-//!     ...
+//!     const function check(let this, ctx: ChordContext, step: ChordEvent) -> [Violation]
+//!     const function score(let this, ctx: ChordContext, step: ChordEvent) -> real { 0.0 }
+//!     const function suggest(let this, ctx: ChordContext) -> [Chord] { [] }
 //! }
 //!
 //! // ---- user side ----
+//! const type FunctionalHarmony: ChordTheory {
+//!     strictness: int = 1
+//!     const static function init() -> This { new FunctionalHarmony {} }
+//!     const function check(let this, ctx: ChordContext, step: ChordEvent) -> [Violation] { ... }
+//! }
+//!
 //! const KEY = key"Cb major"
 //!
 //! // A bare type name means `FunctionalHarmony.init()`; a `new` expression is used as is.
@@ -74,9 +71,9 @@
 //!   other with no gap* and hands them to a dedicated scanner (the same technique
 //!   MenSharp uses to build `>>` out of `>` `>`). A run ends at whitespace, a line
 //!   feed or `|`.
-//! - Syntactically, a chord symbol is only split into "root (pitch class or degree)
-//!   + body + `(tensions)` + `/bass`". What the body (`m7`, `mM9`, ...) means is
-//!   decided during semantic analysis, by matching it against the `symbols` of the
+//! - Syntactically, a chord symbol is only split into root (pitch class or degree),
+//!   body, `(tensions)` and `/bass`. What the body (`m7`, `mM9`, ...) means is decided
+//!   when the program is evaluated, by matching it against the `symbols` of the
 //!   `ChordQuality` constants in scope.
 //! - **Tagged literals** `key"Cb major"` / `chord"C#m7"` / `note"Eb5"` are a single
 //!   token: an identifier immediately followed by a string. The content is read by
@@ -90,6 +87,8 @@
 //! - `This` is the type itself and `this` is the receiver. A method states in its
 //!   first parameter whether the receiver is bound by `let this` (immutable) or
 //!   `var this` (mutable). A function without a receiver is `static`.
+//! - The primitive types are written in lower case (`int`, `rational`, `real`, `bool`,
+//!   `string`, `unit`); every other type in CamelCase.
 
 use bnf_rules::bnf_rules_macro::bnf_rules;
 
@@ -132,7 +131,7 @@ bnf_rules! {
     // ---- Bindings -----------------------------------------------------------
     //   const KEY = key"Cb major"
     //   let piano = Instrument.soundfont("assets/piano.sf2", program: 0)
-    //   var count: Int = 0
+    //   var count: int = 0
     //
     //   A `chords` / `phrase` binding takes theories after `:`, not a type.
     //   const chords MAIN: FunctionalHarmony + new VoiceLeading { max_leap: 5 } = ...
@@ -170,10 +169,10 @@ bnf_rules! {
     param              ::= identifier [ ":" type ] [ "=" expr ]
 
     // ---- Types --------------------------------------------------------------
-    //   type Interval { degree: Int, semitones: Int }
-    //   const type FunctionalHarmony: Theory { strictness: Int = 1  ... }
+    //   type Interval { degree: int, semitones: int }
+    //   const type FunctionalHarmony: Theory { strictness: int = 1  ... }
     //   type Pair<A, B> { first: A, second: B }
-    //   type Beat = Rational
+    //   type Beat = rational
 
     type_decl          ::= "type" identifier [ generic_params ] type_decl_rest
     type_decl_rest     ::= [ ":" type ] [ where_clause ] [ type_body ] | "=" type
@@ -184,7 +183,7 @@ bnf_rules! {
 
     // Associated types
     //   in an interface: type Output: Scored          (bound and default are optional)
-    //   in a type:       type Output = Int
+    //   in a type:       type Output = int
     assoc_type         ::= "type" identifier [ generic_params ] [ ":" type ] [ "=" type ]
 
     // ---- interface ----------------------------------------------------------
@@ -209,7 +208,7 @@ bnf_rules! {
     variant            ::= identifier [ "(" [ lf ] [ types ] ")" ]
 
     // ---- Generics -----------------------------------------------------------
-    //   <T, U: Theory + Scored, V = Int, const N: Int = 4>
+    //   <T, U: Theory + Scored, V = int, const N: int = 4>
     //   where T: Theory, T.Output: Scored
 
     generic_params     ::= "<" [ lf ] generic_param { "," [ lf ] generic_param } [ lf ] ">"
@@ -226,7 +225,7 @@ bnf_rules! {
 
     // =========================================================================
     // Types
-    //   Int / [Note] / Candidate? / Map<K, V> / function(Int) -> Int / This / T.Output
+    //   int / [Note] / Candidate? / Map<K, V> / function(int) -> int / This / T.Output
     //   Theory + Scored   (bounds)
     // =========================================================================
 
@@ -267,7 +266,7 @@ bnf_rules! {
 
     // A lambda binds the loosest: as the right operand of an operator, as in
     // `a + |x| x`, it needs parentheses.
-    //   |x| x + 1      |a: Int, b: Int| a * b      || play(SONG)
+    //   |x| x + 1      |a: int, b: int| a * b      || play(SONG)
     expr               ::= lambda | range
     lambda             ::= "|" [ lambda_params ] "|" expr | "||" expr
     lambda_params      ::= param { "," param }
@@ -291,7 +290,7 @@ bnf_rules! {
     postfix_op         ::= "(" [ lf ] [ arguments ] ")"
                          | "." identifier
                          | "[" [ lf ] expr [ lf ] "]"
-                         // explicit type arguments: parse::<Int>("1") / Theory::<Strict>.init()
+                         // explicit type arguments: parse::<int>("1") / Theory::<Strict>.init()
                          | "::" generic_args
     arguments          ::= argument [ list_sep [ arguments ] ]
     // named arguments: Instrument.soundfont("piano.sf2", program: 0)
