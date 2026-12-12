@@ -102,6 +102,14 @@ impl<'a> Reporter<'a> {
                 self.catalog.render(hint)
             );
         }
+        for fix in &diagnostic.fixes {
+            let _ = writeln!(
+                out,
+                "   = {}: {}",
+                self.catalog.text("ui.fix_heading").unwrap_or("fix"),
+                self.catalog.render(&fix.message)
+            );
+        }
         out
     }
 

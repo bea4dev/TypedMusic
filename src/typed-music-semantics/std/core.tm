@@ -12,7 +12,10 @@
 // ============================================================================
 
 const type unit
-const type bool
+
+const type bool {
+    const function to_string(let this) -> string
+}
 
 const type int {
     const function abs(let this) -> int
@@ -94,6 +97,8 @@ const type PitchClass {
     const function semitone(let this) -> int
     const function transpose(let this, by: Interval) -> PitchClass
     const function name(let this) -> string
+    /// This pitch class in an octave: `C.at(4)` is middle C.
+    const function at(let this, octave: int) -> Note
 }
 
 /// `Eb5`: a pitch class in an octave.
@@ -103,6 +108,7 @@ const type Note {
     /// The MIDI note number: 60 is C4.
     const function midi(let this) -> int
     const function transpose(let this, by: Interval) -> Note
+    const function name(let this) -> string
 }
 
 const enum Mode {
@@ -183,6 +189,11 @@ const type Chords {
     /// The number of bars.
     const function len(let this) -> int
     const function transpose(let this, by: Interval) -> Chords
+
+    /// Every chord as one block, in close position upwards from its root in `octave`;
+    /// the bass of a slash chord an octave lower. Each note keeps pointing at the chord
+    /// symbol it comes from.
+    const function block(let this, octave: int = 3, velocity: int = 72) -> Phrase
 }
 
 /// The value of a `phrase { ... }` literal.
@@ -193,14 +204,26 @@ const type Phrase {
     /// The length in whole notes.
     const function length(let this) -> rational
     const function transpose(let this, by: Interval) -> Phrase
+    /// This phrase, then `next` right after it.
+    const function then(let this, next: Phrase) -> Phrase
+    /// This phrase `times` times over.
+    const function repeat(let this, times: int) -> Phrase
+    /// A phrase made of events. `start`s are from the start of the phrase, in whole notes;
+    /// the phrase lasts until its last event ends.
+    const static function from_events(events: [NoteEvent], meter: Meter, key: Key? = none) -> Phrase
 }
 
 // ============================================================================
 // theories
 // ============================================================================
 
+/// How much a violation matters: an `Error` is a clear mistake and stops the program from
+/// being played; a `Warning` is worth a second look.
+const enum Severity { Error, Warning }
+
 const type Violation {
     message: string
+    severity: Severity = Severity.Error
 }
 
 /// What a chord theory sees of the progression around the chord it checks.
@@ -254,13 +277,18 @@ type Instrument {
 type Track {
     instrument: Instrument
     phrase: Phrase
+    /// 0.0 to 1.0.
     volume: real = 1.0
+    /// Shown by players and written into MIDI files.
+    name: string = ""
 }
 
 type Song {
+    /// Quarter notes per minute.
     tempo: int = 120
     tracks: [Track]
 }
 
+/// Hands the song to whoever runs the program: a player, an editor, a file.
 function play(song: Song)
 function print(text: string)

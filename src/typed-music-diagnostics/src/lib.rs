@@ -97,6 +97,38 @@ pub struct Diagnostic {
     pub labels: Vec<Label>,
     /// Suggestions, shown after the excerpt.
     pub hints: Vec<Message>,
+    /// Edits that would resolve the diagnostic, best first: what an editor offers as
+    /// quick fixes.
+    pub fixes: Vec<Fix>,
+}
+
+/// One replacement in one file.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct TextEdit {
+    pub file: u32,
+    pub span: Range<usize>,
+    pub text: String,
+}
+
+/// A way to resolve a diagnostic: what it does, and the edits that do it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Fix {
+    pub message: Message,
+    pub edits: Vec<TextEdit>,
+}
+
+impl Fix {
+    /// A fix that replaces one span.
+    pub fn replace(message: Message, file: u32, span: Range<usize>, text: impl Into<String>) -> Self {
+        Fix {
+            message,
+            edits: vec![TextEdit {
+                file,
+                span,
+                text: text.into(),
+            }],
+        }
+    }
 }
 
 impl Diagnostic {
@@ -115,6 +147,7 @@ impl Diagnostic {
             message,
             labels: Vec::new(),
             hints: Vec::new(),
+            fixes: Vec::new(),
         }
     }
 
@@ -129,6 +162,11 @@ impl Diagnostic {
 
     pub fn with_hint(mut self, hint: Message) -> Self {
         self.hints.push(hint);
+        self
+    }
+
+    pub fn with_fix(mut self, fix: Fix) -> Self {
+        self.fixes.push(fix);
         self
     }
 

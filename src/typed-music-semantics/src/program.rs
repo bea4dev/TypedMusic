@@ -29,6 +29,10 @@ pub const STD_MODULES: &[(&str, &str)] = &[
 /// The module every other module imports implicitly.
 pub const PRELUDE: &str = "std/core";
 
+/// The chord qualities chord symbols are matched against even where the module is not
+/// imported. It is always loaded, after everything the entry module needs.
+pub const CHORD_QUALITIES: &str = "std/chord";
+
 /// The file extension of a TypedMusic source file.
 pub const EXTENSION: &str = "tm";
 
@@ -124,34 +128,43 @@ impl Program {
             }
         }
 
-        while let Some(file) = queue.pop_front() {
-            let unit = &program.units[file.0 as usize];
-            let requests: Vec<(usize, String)> = unit
-                .ast
-                .ast()
-                .items
-                .iter()
-                .filter_map(|item| match item {
-                    TopItem::Import(import) => import.module.as_ref().ok().map(|module| {
-                        (
-                            import.span.start,
-                            resolve_module_path(&unit.module, unquote(module.value)),
-                        )
-                    }),
-                    _ => None,
-                })
-                .collect();
+        loop {
+            while let Some(file) = queue.pop_front() {
+                let unit = &program.units[file.0 as usize];
+                let requests: Vec<(usize, String)> = unit
+                    .ast
+                    .ast()
+                    .items
+                    .iter()
+                    .filter_map(|item| match item {
+                        TopItem::Import(import) => import.module.as_ref().ok().map(|module| {
+                            (
+                                import.span.start,
+                                resolve_module_path(&unit.module, unquote(module.value)),
+                            )
+                        }),
+                        _ => None,
+                    })
+                    .collect();
 
-            for (span_start, name) in requests {
-                let known = by_name.contains_key(&name);
-                let target = match by_name.get(&name) {
-                    Some(target) => *target,
-                    None => program.load_module(&name, loader, &mut by_name),
-                };
-                if !known && let Some(target) = target {
-                    queue.push_back(target);
+                for (span_start, name) in requests {
+                    let known = by_name.contains_key(&name);
+                    let target = match by_name.get(&name) {
+                        Some(target) => *target,
+                        None => program.load_module(&name, loader, &mut by_name),
+                    };
+                    if !known && let Some(target) = target {
+                        queue.push_back(target);
+                    }
+                    program.imports.insert((file, span_start), target);
                 }
-                program.imports.insert((file, span_start), target);
+            }
+            if by_name.contains_key(CHORD_QUALITIES) {
+                break;
+            }
+            match program.load_module(CHORD_QUALITIES, loader, &mut by_name) {
+                Some(file) => queue.push_back(file),
+                None => break,
             }
         }
 
@@ -201,6 +214,14 @@ impl Program {
         });
         by_name.insert(name.to_string(), Some(file));
         Some(file)
+    }
+
+    /// The entry module: the first one loaded after the prelude, unless it was missing.
+    pub fn entry(&self) -> Option<FileId> {
+        match self.units.get(1) {
+            Some(unit) if !unit.is_std => Some(FileId(1)),
+            _ => None,
+        }
     }
 
     pub fn unit(&self, file: FileId) -> &SourceUnit {

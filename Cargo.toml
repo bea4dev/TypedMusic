@@ -6,5 +6,7 @@ members = [
   "src/typed-music-eval",
   "src/typed-music-grammar",
   "src/typed-music-parser",
+  "src/typed-music-render",
+  "src/typed-music-session",
   "src/typed-music-semantics",
 ]

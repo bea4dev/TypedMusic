@@ -45,7 +45,8 @@ pub use semantics::check::{
     ResolvedCall, ResolvedTheory,
 };
 pub use semantics::lookup::{Member, TypeSystem};
-pub use semantics::resolve::Signatures;
+pub use semantics::resolve::{Signatures, closest_name, parse_integer};
+pub use semantics::check::{ARTICULATIONS, DYNAMICS, MODES};
 pub use semantics::scope::Scopes;
 pub use symbol::{FileId, Symbol, SymbolId, SymbolKind, SymbolTable, SyntaxRef};
 pub use types::{LangItems, Type, TypeDisplay};

@@ -4,3 +4,10 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+typed-music-parser = { path = "../typed-music-parser" }
+typed-music-semantics = { path = "../typed-music-semantics" }
+typed-music-diagnostics = { path = "../typed-music-diagnostics" }
+serde = { version = "1", features = ["derive", "rc"] }
+
+[dev-dependencies]
+serde_json = "1"

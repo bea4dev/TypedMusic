@@ -58,6 +58,72 @@ impl Rational {
     pub fn is_positive(self) -> bool {
         self.numerator > 0
     }
+
+    pub fn is_negative(self) -> bool {
+        self.numerator < 0
+    }
+
+    pub fn is_integer(self) -> bool {
+        self.denominator == 1
+    }
+
+    /// The largest integer not above it.
+    pub fn floor(self) -> i64 {
+        self.numerator.div_euclid(self.denominator)
+    }
+
+    pub fn to_f64(self) -> f64 {
+        self.numerator as f64 / self.denominator as f64
+    }
+
+    /// `numerator / denominator` computed wide and reduced; `None` when the result does
+    /// not fit, or the denominator is zero.
+    fn checked_from_wide(numerator: i128, denominator: i128) -> Option<Rational> {
+        if denominator == 0 {
+            return None;
+        }
+        let mut a = numerator.abs();
+        let mut b = denominator.abs();
+        while b != 0 {
+            (a, b) = (b, a % b);
+        }
+        let divisor = a.max(1);
+        let sign = if denominator < 0 { -1 } else { 1 };
+        Some(Rational {
+            numerator: i64::try_from(sign * numerator / divisor).ok()?,
+            denominator: i64::try_from(sign * denominator / divisor).ok()?,
+        })
+    }
+
+    pub fn checked_add(self, other: Rational) -> Option<Rational> {
+        Self::checked_from_wide(
+            self.numerator as i128 * other.denominator as i128
+                + other.numerator as i128 * self.denominator as i128,
+            self.denominator as i128 * other.denominator as i128,
+        )
+    }
+
+    pub fn checked_sub(self, other: Rational) -> Option<Rational> {
+        self.checked_add(Rational {
+            numerator: other.numerator.checked_neg()?,
+            denominator: other.denominator,
+        })
+    }
+
+    pub fn checked_mul(self, other: Rational) -> Option<Rational> {
+        Self::checked_from_wide(
+            self.numerator as i128 * other.numerator as i128,
+            self.denominator as i128 * other.denominator as i128,
+        )
+    }
+
+    /// `None` for a zero divisor, too.
+    pub fn checked_div(self, other: Rational) -> Option<Rational> {
+        Self::checked_from_wide(
+            self.numerator as i128 * other.denominator as i128,
+            self.denominator as i128 * other.numerator as i128,
+        )
+    }
 }
 
 impl Add for Rational {

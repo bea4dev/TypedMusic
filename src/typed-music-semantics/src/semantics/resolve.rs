@@ -625,13 +625,13 @@ impl<'r, 'ast> TypeResolver<'r, 'ast> {
     }
 }
 
-pub(crate) fn parse_integer(text: &str) -> Option<i64> {
+pub fn parse_integer(text: &str) -> Option<i64> {
     let digits: String = text.chars().filter(|c| *c != '_').collect();
     digits.parse().ok()
 }
 
 /// The candidate closest to `name` by edit distance, if any is close enough to be a typo.
-pub(crate) fn closest_name<'n>(name: &str, candidates: impl Iterator<Item = &'n str>) -> Option<String> {
+pub fn closest_name<'n>(name: &str, candidates: impl Iterator<Item = &'n str>) -> Option<String> {
     let limit = (name.chars().count() / 3).max(1);
     candidates
         .filter(|candidate| *candidate != name)

@@ -2,5 +2,15 @@
 name = "typed-music"
 version = "0.1.0"
 edition = "2024"
+description = "The TypedMusic command line: check, run and export programs"
+
+[[bin]]
+name = "typed-music"
+path = "src/main.rs"
 
 [dependencies]
+typed-music-diagnostics = { path = "../typed-music-diagnostics" }
+typed-music-eval = { path = "../typed-music-eval" }
+typed-music-render = { path = "../typed-music-render" }
+typed-music-session = { path = "../typed-music-session" }
+serde_json = "1"

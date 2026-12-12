@@ -1,0 +1,287 @@
+//! `typed-music`: check, run and export TypedMusic programs.
+//!
+//! ```text
+//! typed-music check  song.tm [--format json] [--lang ja]
+//! typed-music run    song.tm [--no-audio] [--format json]
+//! typed-music export song.tm -o song.mid|song.wav [--rate 48000]
+//! ```
+//!
+//! The file's directory is the root modules are found from (`import ... from "lib/x"` is
+//! `lib/x.tm` next to it), and SoundFont paths are relative to it too. Diagnostics go to
+//! standard error, what the program prints to standard output. `--format json` prints
+//! the whole report as one JSON object instead, for editors and AIs.
+//!
+//! Exit status: 0 when nothing is an error, 1 when something is, 2 for a bad command
+//! line or a file that cannot be read or written.
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use typed_music_diagnostics::{Catalog, Message, language_from_locale};
+use typed_music_eval::{Host, Score};
+use typed_music_render::{FileFonts, RenderOptions, Renderer};
+use typed_music_session::{Report, Session};
+
+const USAGE: &str = "\
+usage: typed-music <command> <file.tm> [options]
+
+commands:
+  check    check a program: syntax, types, constants and theories
+  run      run its `main` and play what it plays
+  export   run its `main` and write what it plays to a .mid or .wav file
+
+options:
+  --format text|json    how to report (default: text)
+  --lang <language>     the language of messages: en, ja (default: from LANG)
+  --no-audio            run: do not play, only report
+  -o, --output <path>   export: the file to write
+  --rate <hertz>        the sample rate for playing and .wav files (default: 48000)
+";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Action {
+    Check,
+    Run,
+    Export,
+}
+
+#[derive(Debug)]
+struct Options {
+    action: Action,
+    file: PathBuf,
+    json: bool,
+    language: String,
+    audio: bool,
+    output: Option<PathBuf>,
+    rate: u32,
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let options = match parse(&args) {
+        Ok(options) => options,
+        Err(problem) => {
+            if !problem.is_empty() {
+                eprintln!("typed-music: {problem}\n");
+            }
+            eprint!("{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    let catalog = Catalog::for_language(&options.language);
+    let say = |message: Message| catalog.render(&message);
+
+    if let Err(error) = std::fs::metadata(&options.file) {
+        eprintln!(
+            "{}",
+            say(Message::key("cli.cannot_read")
+                .arg("path", options.file.display())
+                .arg("error", error))
+        );
+        return ExitCode::from(2);
+    }
+    let root = options
+        .file
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+        .to_path_buf();
+    let module = options
+        .file
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_default();
+
+    let report = evaluate(&options, &root, &module);
+
+    if options.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).expect("a report is plain data")
+        );
+    } else if !report.rendered.is_empty() {
+        eprint!("{}", report.rendered);
+    }
+    if report.has_errors() {
+        return ExitCode::from(1);
+    }
+
+    match options.action {
+        Action::Check => ExitCode::SUCCESS,
+        Action::Run => {
+            if options.audio {
+                for score in &report.scores {
+                    if let Err(code) = play(score, &root, options.rate, &say, options.json) {
+                        return code;
+                    }
+                }
+            }
+            ExitCode::SUCCESS
+        }
+        Action::Export => export(&report, &options, &root, &say),
+    }
+}
+
+fn parse(args: &[String]) -> Result<Options, String> {
+    let mut args = args.iter();
+    let action = match args.next().map(String::as_str) {
+        Some("check") => Action::Check,
+        Some("run") => Action::Run,
+        Some("export") => Action::Export,
+        Some("-h" | "--help" | "help") | None => return Err(String::new()),
+        Some(other) => return Err(format!("unknown command `{other}`")),
+    };
+    let mut file = None;
+    let mut json = false;
+    let mut language = None;
+    let mut audio = true;
+    let mut output = None;
+    let mut rate = 48_000;
+    while let Some(arg) = args.next() {
+        let mut value = |name: &str| args.next().cloned().ok_or_else(|| format!("`{name}` needs a value"));
+        match arg.as_str() {
+            "--format" => match value("--format")?.as_str() {
+                "json" => json = true,
+                "text" => json = false,
+                other => return Err(format!("unknown format `{other}`")),
+            },
+            "--lang" => language = Some(value("--lang")?),
+            "--no-audio" => audio = false,
+            "-o" | "--output" => output = Some(PathBuf::from(value("--output")?)),
+            "--rate" => {
+                rate = value("--rate")?
+                    .parse()
+                    .ok()
+                    .filter(|rate| (8_000..=192_000).contains(rate))
+                    .ok_or("`--rate` is a sample rate from 8000 to 192000")?;
+            }
+            other if other.starts_with('-') => return Err(format!("unknown option `{other}`")),
+            other => {
+                if file.replace(PathBuf::from(other)).is_some() {
+                    return Err("give one file".to_string());
+                }
+            }
+        }
+    }
+    let file = file.ok_or("which file?")?;
+    if action == Action::Export && output.is_none() {
+        return Err("`export` needs `-o <file.mid|file.wav>`".to_string());
+    }
+    let language = language.unwrap_or_else(|| {
+        ["LC_ALL", "LC_MESSAGES", "LANG"]
+            .iter()
+            .filter_map(|name| std::env::var(name).ok())
+            .find(|value| !value.is_empty())
+            .and_then(|locale| language_from_locale(&locale))
+            .unwrap_or("en")
+            .to_string()
+    });
+    Ok(Options {
+        action,
+        file,
+        json,
+        language,
+        audio,
+        output,
+        rate,
+    })
+}
+
+/// What the program prints, as it prints it.
+struct Terminal {
+    echo: bool,
+}
+
+impl Host for Terminal {
+    fn play(&mut self, _: Score) {}
+
+    fn print(&mut self, text: &str) {
+        if self.echo {
+            println!("{text}");
+        }
+    }
+}
+
+fn evaluate(options: &Options, root: &Path, module: &str) -> Report {
+    typed_music_eval::with_stack(|| {
+        let mut session = Session::on_disk(root);
+        session.language = options.language.clone();
+        match options.action {
+            Action::Check => session.check(module, None),
+            Action::Run | Action::Export => {
+                let mut terminal = Terminal { echo: !options.json };
+                session.run(module, &mut terminal, None)
+            }
+        }
+    })
+}
+
+fn renderer(score: &Score, root: &Path, rate: u32, say: &dyn Fn(Message) -> String) -> Result<Renderer, ExitCode> {
+    let options = RenderOptions {
+        sample_rate: rate,
+        ..RenderOptions::default()
+    };
+    Renderer::new(score, options, &mut FileFonts::new(root)).map_err(|error| {
+        eprintln!("{}", say(Message::key("cli.render_failed").arg("error", error)));
+        ExitCode::from(1)
+    })
+}
+
+fn play(score: &Score, root: &Path, rate: u32, say: &dyn Fn(Message) -> String, quiet: bool) -> Result<(), ExitCode> {
+    let renderer = renderer(score, root, rate, say)?;
+    match typed_music_render::player::Player::start(renderer) {
+        Ok(player) => {
+            if !quiet {
+                let seconds = format!("{:.1}", player.duration_seconds());
+                eprintln!("{}", say(Message::key("cli.playing").arg("seconds", seconds)));
+            }
+            player.wait();
+            Ok(())
+        }
+        Err(_) => {
+            eprintln!("{}", say(Message::key("cli.no_sound_device")));
+            Ok(())
+        }
+    }
+}
+
+fn export(report: &Report, options: &Options, root: &Path, say: &dyn Fn(Message) -> String) -> ExitCode {
+    let path = options.output.as_ref().expect("checked when parsing");
+    let Some(score) = report.scores.first() else {
+        eprintln!("{}", say(Message::key("cli.nothing_played")));
+        return ExitCode::from(1);
+    };
+    if report.scores.len() > 1 {
+        eprintln!("{}", say(Message::key("cli.several_songs").arg("count", report.scores.len())));
+    }
+    let extension = path
+        .extension()
+        .map(|extension| extension.to_string_lossy().to_ascii_lowercase());
+    let bytes = match extension.as_deref() {
+        Some("mid" | "midi") => typed_music_render::to_midi(score),
+        Some("wav") => {
+            let mut renderer = match renderer(score, root, options.rate, say) {
+                Ok(renderer) => renderer,
+                Err(code) => return code,
+            };
+            typed_music_render::to_wav(&renderer.render_all(), options.rate)
+        }
+        _ => {
+            eprintln!("{}", say(Message::key("cli.unknown_output").arg("path", path.display())));
+            return ExitCode::from(2);
+        }
+    };
+    if let Err(error) = std::fs::write(path, bytes) {
+        eprintln!(
+            "{}",
+            say(Message::key("cli.cannot_write")
+                .arg("path", path.display())
+                .arg("error", error))
+        );
+        return ExitCode::from(2);
+    }
+    if !options.json {
+        eprintln!("{}", say(Message::key("cli.wrote_file").arg("path", path.display())));
+    }
+    ExitCode::SUCCESS
+}

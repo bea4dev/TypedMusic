@@ -29,7 +29,8 @@ use std::ops::Range;
 
 use typed_music_parser::ast::{Mutability, TypeRef};
 
-pub use music::{MusicLayout, MusicSlot};
+pub use literals::MODES;
+pub use music::{ARTICULATIONS, DYNAMICS, MusicLayout, MusicSlot};
 
 use crate::error::{SemanticError, SemanticErrorKind};
 use crate::program::Program;

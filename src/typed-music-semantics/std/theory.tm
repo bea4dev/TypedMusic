@@ -1,6 +1,7 @@
 // std/theory: ready-made theories.
 
-/// Flags chords whose root is not in the key.
+/// Flags chords whose root is not in the key. Only a warning: secondary dominants and
+/// borrowed chords are common on purpose.
 const type InKey: ChordTheory {
     const static function init() -> This { new InKey {} }
 
@@ -9,7 +10,10 @@ const type InKey: ChordTheory {
         if ctx.key.is_some() && step.chord.is_some() {
             let root = step.chord.unwrap().root
             if !ctx.key.unwrap().contains(root) {
-                violations.push(new Violation { message: "the root is not in the key" })
+                violations.push(new Violation {
+                    message: "the root is not in the key",
+                    severity: Severity.Warning,
+                })
             }
         }
         violations
