@@ -53,6 +53,20 @@ fn indentation_and_blank_lines() {
 }
 
 #[test]
+fn a_block_head_over_lines_keeps_its_body_at_the_statement() {
+    // the condition goes on, one step in; the body and the closing brace do not
+    check(
+        "function f() {\nif a &&\nb {\nreturn 1\n} else if a ||\nb {\nreturn 2\n}\nwhile a &&\nb {\nx\n}\n}\n",
+        "function f() {\n    if a &&\n        b {\n        return 1\n    } else if a ||\n        b {\n        return 2\n    }\n    while a &&\n        b {\n        x\n    }\n}\n",
+    );
+    // other brackets at the end of a line that goes on still indent from that line
+    check(
+        "function f() {\nlet x = a ||\nfoo(\nb,\n)\nlet s = a ||\nnew Foo {\nf: 1,\n}\n}\n",
+        "function f() {\n    let x = a ||\n        foo(\n            b,\n        )\n    let s = a ||\n        new Foo {\n            f: 1,\n        }\n}\n",
+    );
+}
+
+#[test]
 fn comments_stay() {
     check(
         "// head   \nfunction main() {   // trailing\n/* block */ let x = 1\n    // inside\n}\n",
@@ -144,7 +158,10 @@ fn typed_music_semantics_std() -> Vec<(&'static str, &'static str)> {
         ("std/core", include_str!("../../typed-music-semantics/std/core.tm")),
         ("std/interval", include_str!("../../typed-music-semantics/std/interval.tm")),
         ("std/chord", include_str!("../../typed-music-semantics/std/chord.tm")),
+        ("std/harmony", include_str!("../../typed-music-semantics/std/harmony.tm")),
         ("std/theory", include_str!("../../typed-music-semantics/std/theory.tm")),
+        ("std/texture", include_str!("../../typed-music-semantics/std/texture.tm")),
+        ("std/futurebass", include_str!("../../typed-music-semantics/std/futurebass.tm")),
     ]
 }
 

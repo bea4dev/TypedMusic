@@ -9,7 +9,8 @@ name = "my-song"
 typed-music = "0.2"      # the language this is written for (the toolchain and std/core)
 
 [dependencies]
-std = "0.2.0"            # the rest of std: interval, chord, theory, progressions
+std = "0.3.0"            # the rest of std: interval, chord, harmony, theory, texture,
+                         # progressions, futurebass
 jazz = { git = "https://github.com/someone/tm-jazz", version = "1.2" }
 blues = { git = "https://github.com/someone/mono", version = "0.3", path = "blues" }
 ```
@@ -39,7 +40,7 @@ typed-music update [jazz]                # move to the newest compatible version
   it is an error.
 - **The lock checks what was fetched.** `typed-music.lock` records each package's
   commit and the git tree of its files. A tag that moved is refused.
-- **std can be pinned.** `std = "0.2.0"` uses the std compiled into the toolchain when
+- **std can be pinned.** `std = "0.3.0"` uses the std compiled into the toolchain when
   the versions match. Any other version is fetched from the TypedMusic repository's
   `std-v<version>` tags (`TYPED_MUSIC_STD_GIT` or `std = { git = ... }` points elsewhere).
   `std/core` always comes with the toolchain, and `typed-music = "..."` pins that.

@@ -132,3 +132,29 @@ export const chords TWELVE_BAR_BLUES = chords in C major, 4/4 {
     | F7 | F7 | C7 | C7 |
     | G7 | F7 | C7 | G7 |
 }
+
+/// Hexatonic lift (IIm7–#IVmM9–VIm11)
+///
+/// The bass climbs the thirds of II while the voices above make a cliché on IV (5 to #5):
+/// together they sound a minor-major ninth on #IV, far from the key yet a semitone from
+/// everything around it.
+/// ---ja
+/// ヘキサトニック・リフト (IIm7–#IVmM9–VIm11)
+///
+/// ベースが II の 3 度を上り、上声は IV の上でクリシェ（5 → #5）を作ります。重なると #IV の
+/// マイナーメジャーナインスになり、キーからは遠いのに、前後のどの音からも半音しか離れていません。
+export const chords HEXATONIC_LIFT = chords in C major, 4/4 {
+    | Dm7 F#mM9 | Am11 |
+}
+
+/// Altered turn (VII7#9–IIIm7)
+///
+/// The dominant of the third degree, sharpened with #9 (and #5), lands on iii instead of
+/// the tonic.
+/// ---ja
+/// オルタード・ターン (VII7#9–IIIm7)
+///
+/// III へのドミナントに #9（と #5）を足し、主和音ではなく iii に着地させます。
+export const chords ALTERED_TURN = chords in C major, 4/4 {
+    | B7#9 | Em7 |
+}

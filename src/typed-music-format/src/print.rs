@@ -48,6 +48,14 @@ fn is_opener(kind: TokenKind) -> bool {
     )
 }
 
+/// The keywords that start the head of a block: what follows the head is its body.
+fn is_block_keyword(kind: TokenKind) -> bool {
+    matches!(
+        kind,
+        TokenKind::If | TokenKind::While | TokenKind::For | TokenKind::Match | TokenKind::Function
+    )
+}
+
 fn is_closer(kind: TokenKind) -> bool {
     matches!(
         kind,
@@ -136,6 +144,10 @@ impl<'t, 's> Printer<'t, 's> {
 
         let mut stack: Vec<Open> = Vec::new();
         let mut last_code: Option<usize> = None;
+        // the indentation of the line a statement starts on, and whether that line opens
+        // the head of a block (`if`, `while`, ...), for a head that goes on over lines
+        let mut statement_indent = 0;
+        let mut block_head = false;
         let mut lines = Vec::with_capacity(physical.len());
         for tokens in physical {
             let Some(&first) = tokens.first() else {
@@ -147,15 +159,21 @@ impl<'t, 's> Printer<'t, 's> {
                 continue;
             };
             let first_token = &self.tokens[first];
+            let mut continues = false;
             let indent = if is_closer(first_token.kind) && !stack.is_empty() {
                 stack.last().unwrap().indent
             } else {
                 let base = stack.last().map(|open| open.indent + 1).unwrap_or(0);
                 let in_music_body = stack.last().is_some_and(|open| open.music_body);
-                let continues = !in_music_body
+                continues = !in_music_body
                     && last_code.is_some_and(|last| self.continues_line(&self.tokens[last]));
                 base + continues as usize
             };
+            if !continues {
+                statement_indent = indent;
+                block_head = tokens.iter().any(|&index| is_block_keyword(self.tokens[index].kind));
+            }
+            let last_on_line = tokens.iter().rev().find(|&&index| !self.tokens[index].is_comment()).copied();
 
             let row = match self.roles.region(first_token) {
                 Some(region) if self.roles.bars.contains(&first_token.span.start) => Some(region),
@@ -166,6 +184,15 @@ impl<'t, 's> Printer<'t, 's> {
                 let token = &self.tokens[index];
                 if is_opener(token.kind) {
                     let music_body = self.roles.music.iter().any(|region| region.body_open == Some(token.span.start));
+                    // the body of a block whose head went on over lines belongs to the
+                    // statement, not to the head's last line:
+                    //     if a &&
+                    //         b {
+                    //         body
+                    //     }
+                    let body_of_head =
+                        continues && block_head && token.kind == TokenKind::BraceLeft && last_on_line == Some(index);
+                    let indent = if body_of_head { statement_indent } else { indent };
                     stack.push(Open { indent, music_body });
                 } else if is_closer(token.kind) {
                     stack.pop();

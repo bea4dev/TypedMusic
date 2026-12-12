@@ -29,8 +29,11 @@ pub const STD_MODULES: &[(&str, &str)] = &[
     ("std/core", include_str!("../std/core.tm")),
     ("std/interval", include_str!("../std/interval.tm")),
     ("std/chord", include_str!("../std/chord.tm")),
+    ("std/harmony", include_str!("../std/harmony.tm")),
     ("std/theory", include_str!("../std/theory.tm")),
+    ("std/texture", include_str!("../std/texture.tm")),
     ("std/progressions", include_str!("../std/progressions.tm")),
+    ("std/futurebass", include_str!("../std/futurebass.tm")),
 ];
 
 /// The module every other module imports implicitly.
@@ -43,7 +46,7 @@ pub const CHORD_QUALITIES: &str = "std/chord";
 /// The version of the std modules compiled in, other than the prelude. It is tagged
 /// `std-v<version>` in the TypedMusic repository, which is where a project that pins
 /// another version fetches it from.
-pub const STD_VERSION: &str = "0.2.0";
+pub const STD_VERSION: &str = "0.3.0";
 
 /// The file extension of a TypedMusic source file.
 pub const EXTENSION: &str = "tm";
